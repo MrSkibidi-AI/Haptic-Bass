@@ -110,6 +110,13 @@ class LiveHapticsService : Service() {
 
         holder.reset()
         holder.setStatus(LiveStatus.Starting)
+        // Allow a new session in a service instance that has not been destroyed
+        // yet, and drop any delayed chunks from the previous one.
+        stopping = false
+        delayRing.fill(0)
+        delayWrite = 0
+        delayCount = 0
+        lastAmp = 0
         startForeground(
             NOTIF_ID,
             buildNotification("Listening to other apps"),
@@ -131,7 +138,8 @@ class LiveHapticsService : Service() {
         mediaProjection.registerCallback(
             object : MediaProjection.Callback() {
                 override fun onStop() {
-                    stopLive()
+                    // Ignore a callback from a session that was already replaced.
+                    if (projection === mediaProjection) stopLive()
                 }
             },
             Handler(Looper.getMainLooper()),
@@ -277,14 +285,8 @@ class LiveHapticsService : Service() {
 
     /** One 20 ms step, with the user's live sync delay applied. */
     private fun emitBlock(amp: Int) {
-        if (!settings.enabled.value) {
-            if (lastAmp != 0) {
-                device.cancel()
-                lastAmp = 0
-            }
-            return
-        }
-
+        // Advance the delay line even while haptics are off, so re-enabling does
+        // not replay a chunk captured before the switch was flipped.
         delayRing[delayWrite] = amp
         delayWrite = (delayWrite + 1) % delayRing.size
         delayCount = (delayCount + 1).coerceAtMost(delayRing.size)
@@ -293,6 +295,14 @@ class LiveHapticsService : Service() {
             .coerceIn(0, MAX_DELAY_BLOCKS)
         if (delayCount <= blocks) return
         val delayed = delayRing[(delayWrite - blocks - 1 + delayRing.size) % delayRing.size]
+
+        if (!settings.enabled.value) {
+            if (lastAmp != 0) {
+                device.cancel()
+                lastAmp = 0
+            }
+            return
+        }
         if (delayed <= 0) {
             if (lastAmp != 0) {
                 device.cancel()
