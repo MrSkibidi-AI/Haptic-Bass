@@ -159,6 +159,13 @@ class UpdateManager(
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        // File managers and Termux also claim APK files; prefer the system
+        // installer so the update opens its normal install screen.
+        val installer = context.packageManager
+            .queryIntentActivities(intent, 0)
+            .map { it.activityInfo.packageName }
+            .firstOrNull { it.contains("packageinstaller", ignoreCase = true) }
+        if (installer != null) intent.setPackage(installer)
         context.startActivity(intent)
     }
 
