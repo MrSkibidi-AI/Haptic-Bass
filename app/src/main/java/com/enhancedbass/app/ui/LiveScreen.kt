@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,8 @@ fun LiveScreen(
     delayMs: Int,
     hasVibrator: Boolean,
     enabled: Boolean,
+    mic: Boolean,
+    onMicChange: (Boolean) -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onDelayChange: (Int) -> Unit,
@@ -64,9 +67,9 @@ fun LiveScreen(
                     Text("Live haptics", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Vibrates with audio played in other apps — SoundCloud, YouTube, " +
-                        "browsers and podcasts. Android routes the playback mix to " +
-                        "Haptic Bass; the microphone is not used.",
+                    "Vibrates with audio played in other apps. System audio reads the " +
+                        "playback mix directly; Microphone hears the phone speaker for " +
+                        "apps like SoundCloud that block capture. Nothing is recorded.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -78,6 +81,33 @@ fun LiveScreen(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = !mic,
+                        onClick = { onMicChange(false) },
+                        label = { Text("System audio") },
+                        enabled = status == LiveStatus.Stopped || status == LiveStatus.Error,
+                    )
+                    FilterChip(
+                        selected = mic,
+                        onClick = { onMicChange(true) },
+                        label = { Text("Microphone") },
+                        enabled = status == LiveStatus.Stopped || status == LiveStatus.Error,
+                    )
+                }
+                Text(
+                    if (mic) {
+                        "Hears the phone speaker. Keep media volume up and use the " +
+                            "speaker, not headphones. SoundCloud needs this."
+                    } else {
+                        "Reads the playback mix directly. Works with YouTube, browsers " +
+                            "and most players; SoundCloud blocks it."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Text(
                     statusText(status),
                     style = MaterialTheme.typography.titleMedium,
@@ -122,7 +152,7 @@ fun LiveScreen(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = hasVibrator,
                     ) {
-                        Text("Start live haptics")
+                        Text(if (mic) "Start microphone haptics" else "Start live haptics")
                     }
                 } else {
                     OutlinedButton(
@@ -135,8 +165,8 @@ fun LiveScreen(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     "Start this first, then play a song in the other app. A notification " +
-                        "keeps capture alive while the screen is off; Android asks for " +
-                        "capture permission each time.",
+                        "keeps capture alive while the screen is off; System audio also " +
+                        "asks for capture permission each time.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -186,8 +216,8 @@ fun LiveScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "Apps that block playback capture, and DRM-protected audio, stay " +
-                        "silent. The level bar shows whether anything is being captured.",
+                    "SoundCloud blocks system playback capture, so switch the source " +
+                        "to Microphone for it. DRM-protected audio stays silent either way.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

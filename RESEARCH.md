@@ -223,8 +223,9 @@ scope for v1.
 - Playback: one `vibrate()` call per play/seek; no per-frame app work.
 - Memory: streaming decode; cache is tens of KB.
 
-This is the “light” path. Avoid `Visualizer` (requires `RECORD_AUDIO`, continuous FFT) and
-`AudioPlaybackCapture` (MediaProjection consent, privacy, blocked by many apps/DRM).
+This is the “light” path. Avoid `Visualizer` (requires `RECORD_AUDIO`, continuous FFT) for local playback.
+`AudioPlaybackCapture` and the microphone are confined to the Live tab, where
+MediaProjection consent, app opt-outs and DRM still limit what can be heard.
 
 ---
 

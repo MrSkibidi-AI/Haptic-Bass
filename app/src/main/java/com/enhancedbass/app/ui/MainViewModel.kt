@@ -83,6 +83,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val liveKicks = container.live.kicks
     val liveMessage = container.live.message
     val liveDelay = container.settings.liveDelayMs
+    val liveMic = container.settings.liveMic
 
     val deviceInfo = DeviceInfo(
         hasVibrator = container.device.hasVibrator,
@@ -119,11 +120,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addHoteiDemo() = container.library.addHoteiDemo()
 
     fun startLive(resultCode: Int, data: Intent) {
+        prepareLive()
+        LiveHapticsService.start(getApplication(), resultCode, data)
+    }
+
+    fun startLiveMic() {
+        prepareLive()
+        LiveHapticsService.startMic(getApplication())
+    }
+
+    private fun prepareLive() {
         // Two haptic sources would cancel each other on the single motor.
         controller?.pause()
         container.manualTaps.setRecording(false)
         container.live.setStatus(LiveStatus.Starting)
-        LiveHapticsService.start(getApplication(), resultCode, data)
     }
 
     fun stopLive() = LiveHapticsService.stop(getApplication())
@@ -131,6 +141,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelLiveStart() = container.live.reset()
 
     fun setLiveDelay(value: Int) = container.settings.setLiveDelay(value)
+
+    fun setLiveMic(value: Boolean) = container.settings.setLiveMic(value)
 
     fun remove(track: Track) = container.library.remove(track)
 

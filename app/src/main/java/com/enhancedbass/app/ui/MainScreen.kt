@@ -76,6 +76,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val liveKicks by viewModel.liveKicks.collectAsStateWithLifecycle()
     val liveMessage by viewModel.liveMessage.collectAsStateWithLifecycle()
     val liveDelay by viewModel.liveDelay.collectAsStateWithLifecycle()
+    val liveMic by viewModel.liveMic.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val projectionManager = remember {
@@ -153,6 +154,16 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { }
+
+    val micPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            viewModel.startLiveMic()
+        } else {
+            viewModel.cancelLiveStart()
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -246,8 +257,26 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                     delayMs = liveDelay,
                     hasVibrator = viewModel.deviceInfo.hasVibrator,
                     enabled = hapticsEnabled,
+                    mic = liveMic,
+                    onMicChange = {
+                        viewModel.setLiveMic(it)
+                        viewModel.cancelLiveStart()
+                    },
                     onStart = {
-                        projectionManager?.createScreenCaptureIntent()?.let(liveLauncher::launch)
+                        if (liveMic) {
+                            if (ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO,
+                                ) == PackageManager.PERMISSION_GRANTED
+                            ) {
+                                viewModel.startLiveMic()
+                            } else {
+                                micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        } else {
+                            projectionManager?.createScreenCaptureIntent()
+                                ?.let(liveLauncher::launch)
+                        }
                     },
                     onStop = viewModel::stopLive,
                     onDelayChange = viewModel::setLiveDelay,

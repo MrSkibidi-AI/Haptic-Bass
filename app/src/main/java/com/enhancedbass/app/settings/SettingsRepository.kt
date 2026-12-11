@@ -41,6 +41,9 @@ class SettingsRepository(context: Context) {
     )
     val liveDelayMs: StateFlow<Int> = _liveDelayMs.asStateFlow()
 
+    private val _liveMic = MutableStateFlow(prefs.getBoolean(KEY_LIVE_MIC, false))
+    val liveMic: StateFlow<Boolean> = _liveMic.asStateFlow()
+
     fun setEnabled(value: Boolean) {
         _enabled.value = value
         prefs.edit().putBoolean(KEY_ENABLED, value).apply()
@@ -93,6 +96,11 @@ class SettingsRepository(context: Context) {
         prefs.edit().putInt(KEY_LIVE_DELAY, clamped).apply()
     }
 
+    fun setLiveMic(value: Boolean) {
+        _liveMic.value = value
+        prefs.edit().putBoolean(KEY_LIVE_MIC, value).apply()
+    }
+
     private companion object {
         const val KEY_ENABLED = "haptics_enabled"
         const val KEY_BASS_GAIN = "haptics_bass_gain"
@@ -103,5 +111,6 @@ class SettingsRepository(context: Context) {
         const val KEY_KICK_LENGTH = "kick_length_ms"
         const val KEY_KICK_DECAY = "kick_decay_percent"
         const val KEY_LIVE_DELAY = "live_delay_ms"
+        const val KEY_LIVE_MIC = "live_mic"
     }
 }

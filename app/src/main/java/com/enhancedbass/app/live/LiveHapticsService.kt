@@ -7,11 +7,13 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Handler
@@ -41,8 +43,9 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Captures the phone's playback mix (SoundCloud, YouTube, browsers, ...) with
- * MediaProjection and turns it into haptics in real time.
+ * Captures the phone's playback mix (browsers, YouTube, ...) with
+ * MediaProjection, or the microphone for apps that block playback capture
+ * (SoundCloud), and turns it into haptics in real time.
  *
  * Android has no API to read another app's stream ahead of playback, so this is
  * a live follower: the rolling level reference survives pauses and track
@@ -87,7 +90,7 @@ class LiveHapticsService : Service() {
             }
 
             ACTION_START -> {
-                if (projection != null) return START_NOT_STICKY
+                if (captureJob?.isActive == true) return START_NOT_STICKY
                 startLive(intent)
                 return START_NOT_STICKY
             }
@@ -96,18 +99,14 @@ class LiveHapticsService : Service() {
     }
 
     private fun startLive(intent: Intent) {
-        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
-        val data = if (android.os.Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(EXTRA_RESULT_DATA)
-        }
-        if (data == null) {
-            fail("Capture permission was not returned")
+        val mic = intent.getStringExtra(EXTRA_SOURCE) == SOURCE_MIC
+        if (mic &&
+            ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            fail("Microphone permission is required")
             return
         }
-
         holder.reset()
         holder.setStatus(LiveStatus.Starting)
         // Allow a new session in a service instance that has not been destroyed
@@ -119,9 +118,32 @@ class LiveHapticsService : Service() {
         lastAmp = 0
         startForeground(
             NOTIF_ID,
-            buildNotification("Listening to other apps"),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+            buildNotification(
+                if (mic) "Listening through the microphone" else "Listening to other apps",
+            ),
+            if (mic) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            },
         )
+
+        if (mic) {
+            captureJob = scope.launch(Dispatchers.IO) { captureLoop(null) }
+            return
+        }
+
+        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+        val data = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+        if (data == null) {
+            fail("Capture permission was not returned")
+            return
+        }
 
         val manager = getSystemService(MediaProjectionManager::class.java)
         val mediaProjection = try {
@@ -148,11 +170,17 @@ class LiveHapticsService : Service() {
         captureJob = scope.launch(Dispatchers.IO) { captureLoop(mediaProjection) }
     }
 
-    private suspend fun captureLoop(mediaProjection: MediaProjection) {
+    private suspend fun captureLoop(mediaProjection: MediaProjection?) {
         val record = try {
             openRecord(mediaProjection)
         } catch (t: Throwable) {
-            fail("Playback capture is not available: ${t.message ?: "blocked"}")
+            fail(
+                if (mediaProjection == null) {
+                    "Microphone is not available: ${t.message ?: "blocked"}"
+                } else {
+                    "Playback capture is not available: ${t.message ?: "blocked"}"
+                },
+            )
             return
         }
         if (record == null) {
@@ -253,12 +281,7 @@ class LiveHapticsService : Service() {
         }
     }
 
-    private fun openRecord(mediaProjection: MediaProjection): AudioRecord? {
-        val config = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
-            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-            .addMatchingUsage(AudioAttributes.USAGE_GAME)
-            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-            .build()
+    private fun openRecord(mediaProjection: MediaProjection?): AudioRecord? {
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(SAMPLE_RATE)
@@ -271,11 +294,20 @@ class LiveHapticsService : Service() {
         )
         if (minBytes <= 0) return null
         val bufferBytes = max(minBytes, SAMPLE_RATE / 5 * 2 * 2)
-        val record = AudioRecord.Builder()
+        val builder = AudioRecord.Builder()
             .setAudioFormat(format)
             .setBufferSizeInBytes(bufferBytes)
-            .setAudioPlaybackCaptureConfig(config)
-            .build()
+        if (mediaProjection == null) {
+            builder.setAudioSource(MediaRecorder.AudioSource.MIC)
+        } else {
+            val config = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+            builder.setAudioPlaybackCaptureConfig(config)
+        }
+        val record = builder.build()
         if (record.state != AudioRecord.STATE_INITIALIZED) {
             record.release()
             return null
@@ -418,6 +450,8 @@ class LiveHapticsService : Service() {
         private const val ACTION_STOP = "com.enhancedbass.app.action.LIVE_STOP"
         private const val EXTRA_RESULT_CODE = "result_code"
         private const val EXTRA_RESULT_DATA = "result_data"
+        private const val EXTRA_SOURCE = "source"
+        private const val SOURCE_MIC = "mic"
 
         private const val SAMPLE_RATE = 48_000
         private const val FRAME_MS = 10
@@ -433,6 +467,13 @@ class LiveHapticsService : Service() {
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_RESULT_DATA, data)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun startMic(context: Context) {
+            val intent = Intent(context, LiveHapticsService::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_SOURCE, SOURCE_MIC)
             ContextCompat.startForegroundService(context, intent)
         }
 

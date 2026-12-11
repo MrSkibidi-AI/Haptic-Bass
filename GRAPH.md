@@ -35,8 +35,8 @@ flowchart LR
     Import --> Taps
     Import --> Projects
     Import --> UI
-    UI -->|"Live tab + capture consent"| LiveService["LiveHapticsService<br/>FGS mediaProjection"]
-    LiveService -->|AudioPlaybackCapture| LiveAnalyzer["LiveAnalyzer<br/>10 ms frames, rolling 5 s reference,<br/>held peak, band flux, gated bass"]
+    UI -->|"Live tab + consent / mic permission"| LiveService["LiveHapticsService<br/>FGS mediaProjection | microphone"]
+    LiveService -->|AudioPlaybackCapture or MIC| LiveAnalyzer["LiveAnalyzer<br/>10 ms frames, rolling 5 s reference,<br/>held peak, band flux, gated bass"]
     LiveAnalyzer -->|"bass + kick per frame"| LiveService
     LiveService -->|"20 ms amp chunks"| Vibrator
     LiveService --> LiveState["LiveStateHolder<br/>status + level + kicks"]
@@ -215,12 +215,19 @@ sequenceDiagram
     participant D as HapticDevice
     participant O as Other app (SoundCloud, YouTube)
     U->>UI: Start live haptics
-    UI->>UI: MediaProjectionManager.createScreenCaptureIntent()
-    U->>UI: Allow capture (per session)
-    UI->>VM: startLive(resultCode, data)
-    VM->>S: startForegroundService (FGS type mediaProjection)
-    S->>S: startForeground before getMediaProjection
-    S->>O: AudioPlaybackCapture (USAGE_MEDIA/GAME/UNKNOWN)
+    alt System audio
+        UI->>UI: MediaProjectionManager.createScreenCaptureIntent()
+        U->>UI: Allow capture (per session)
+        UI->>VM: startLive(resultCode, data)
+        VM->>S: startForegroundService (FGS type mediaProjection)
+        S->>S: startForeground before getMediaProjection
+        S->>O: AudioPlaybackCapture (USAGE_MEDIA/GAME/UNKNOWN)
+    else Microphone (SoundCloud)
+        U->>UI: Allow RECORD_AUDIO (first time)
+        UI->>VM: startLiveMic()
+        VM->>S: startForegroundService (FGS type microphone)
+        S->>O: AudioRecord MIC (speaker audio)
+    end
     O-->>S: PCM 48 kHz stereo
     S->>S: 120 Hz low-pass x2 + 90-250 Hz band, 10 ms peaks
     S->>A: push(lowPeak, bandPeak, kickLength, kickDecay)
@@ -344,6 +351,7 @@ shape and sync trim.
 | Live capture audio thread | `LiveHapticsService` coroutine on `Dispatchers.IO`; blocking `AudioRecord.read`; analyzer + vibrator calls stay on that thread |
 | Live UI state | `LiveStateHolder` (`StateFlow`) written from the capture thread every 100 ms; Compose reads it |
 | Live projection | Consent per session; FGS with `mediaProjection` type starts before `getMediaProjection`; system callback stops the service |
+| Live microphone | `RECORD_AUDIO` runtime permission; FGS with `microphone` type; no MediaProjection consent; records the speaker through `AudioRecord` |
 
 ## 9. Device notes (verified)
 
@@ -365,7 +373,8 @@ shape and sync trim.
 | Kick curve | Demo cache: 32 taps at exactly 500 ms; CLUTCH: 485 taps, 160 ms median, 60 ms fastest |
 | Auto detection v9 | Hotei re-analysis: 90 kick groups (v8: 46), 19 of 21 manual taps matched at the tapped lead (v8: 10); bass lane max 127, mean 46 (v8: 76 / 33) |
 | Live detector | `LiveAnalyzerWavTest`: bundled 120 BPM demo decoded through the live filters -> 32 onsets at 10, 500, 1000 ... 15500 ms, one per beat |
-| Live capture | Not yet physically tested; the phone was disconnected on 2026-12-11, so SoundCloud/YouTube capture still needs a device run |
+| Live capture | 2026-12-11: YouTube via System audio reached `Live` and 17 kicks; SoundCloud via Microphone reached 30 kicks with MEDIA vibration events. SoundCloud's manifest sets `allowAudioPlaybackCapture=false`, so it can never use System audio |
+| Live sources | System audio: `MediaProjection` consent + `AudioPlaybackCapture`; Microphone: `RECORD_AUDIO` + FGS microphone, hears the speaker |
 | Fast rolls | Synthetic 170 BPM 16ths (88 ms gap): 125/136 kicks, no extras |
 | Channel split | v3+ caches hold bass and kick separately; v9 bass max 127, kick max 240 on Hotei |
 | Manual taps | Recorder + JSON store + waveform merge implemented; physical tap test confirmed (21 taps on Hotei) |
@@ -399,8 +408,9 @@ shape and sync trim.
 | Process/service killed | Playback and vibration stop; foreground service avoids this during playback |
 | Very long/segmented songs | Waveform coarsened to <= 4000 segments |
 | Shared file copy fails | Import is skipped and logged; no library entry is added |
-| SoundCloud / YouTube | Live tab captures the playback mix in real time (no cached analysis); DRM audio and capture-opt-out apps stay silent |
+| SoundCloud / YouTube | Live tab follows playback in real time (no cached analysis). SoundCloud sets `allowAudioPlaybackCapture=false`, so use Microphone; YouTube/browsers use System audio. DRM audio stays silent either way |
 | Live projection denied/expired | Status shows the reason from `LiveStateHolder.message`; notification removed, motor cancelled |
+| Live mic denied | Status shows "Microphone permission is required"; grant it and start again |
 | Live audio route closed | `AudioRecord` error stops capture with `LiveStatus.Error`; restart needs a new consent |
 
 ## 11. File map
@@ -436,7 +446,7 @@ app/src/main/java/com/enhancedbass/app/
     PlaybackService.kt                MediaSessionService + ExoPlayer
     HapticsController.kt              play/seek/pause/screen-off/volume sync
   live/
-    LiveHapticsService.kt             FGS mediaProjection + AudioPlaybackCapture -> 20 ms chunks
+    LiveHapticsService.kt             FGS mediaProjection | microphone -> 20 ms chunks
     LiveAnalyzer.kt                   streaming normalization + band flux + gated bass
     LiveStateHolder.kt                status/level/kick count for the UI
   settings/
