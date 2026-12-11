@@ -50,10 +50,12 @@ class HapticsController(
     private var tapLeadMs = settings.tapLeadMs.value
     private var kickLengthMs = settings.kickLengthMs.value
     private var kickDecayPercent = settings.kickDecayPercent.value
+    private var autoRecover = settings.autoRecover.value
     private var syncJob: Job? = null
 
     // Predict the build cost; the first build has no measured history.
     private var lastBuildMs = 10L
+    private var lastResubmitAt = 0L
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -80,7 +82,11 @@ class HapticsController(
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                Intent.ACTION_SCREEN_OFF -> resync(SCREEN_SETTLE_MS)
+                Intent.ACTION_SCREEN_OFF,
+                Intent.ACTION_SCREEN_ON,
+                Intent.ACTION_USER_PRESENT,
+                -> resync(SCREEN_SETTLE_MS)
+
                 VOLUME_CHANGED_ACTION -> {
                     // The volume panel's own tick is a TOUCH vibration and the
                     // vibrator is single-client, so it kills ours. Re-send it
@@ -104,6 +110,8 @@ class HapticsController(
     init {
         player.addListener(playerListener)
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
             addAction(VOLUME_CHANGED_ACTION)
         }
         appContext.registerReceiver(
@@ -162,6 +170,25 @@ class HapticsController(
             }
         }
         scope.launch {
+            settings.autoRecover.drop(1).collect { autoRecover = it }
+        }
+        scope.launch {
+            // Some OEMs silently stop a long waveform (battery saver, another
+            // app's haptic, a privacy toggle). Re-send it from the playhead.
+            while (true) {
+                delay(RECOVER_MS)
+                if (autoRecover &&
+                    enabled &&
+                    device.hasVibrator &&
+                    player.isPlaying &&
+                    !manualTaps.recording.value &&
+                    SystemClock.elapsedRealtime() - lastResubmitAt >= RECOVER_MS
+                ) {
+                    resync(0)
+                }
+            }
+        }
+        scope.launch {
             manualTaps.version.drop(1).collect {
                 // While the user is tapping, keep the current waveform running.
                 if (!manualTaps.recording.value) resync(SETTINGS_SETTLE_MS)
@@ -216,6 +243,7 @@ class HapticsController(
         val leadMs = ((VIBRATOR_START_MS + lastBuildMs) * speed).roundToLong()
         val fromMs = positionMs + offsetMs + leadMs
         val startedAt = SystemClock.elapsedRealtime()
+        lastResubmitAt = startedAt
         val built = WaveformBuilder.build(
             track = cached,
             fromMs = fromMs,
@@ -273,5 +301,6 @@ class HapticsController(
         const val ROUTE_SETTLE_MS = 300L
         const val SPEED_SETTLE_MS = 100L
         const val SETTINGS_SETTLE_MS = 150L
+        const val RECOVER_MS = 20_000L
     }
 }

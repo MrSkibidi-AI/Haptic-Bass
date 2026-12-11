@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
@@ -48,7 +49,11 @@ fun LibraryScreen(
     deviceInfo: DeviceInfo,
     batterySaver: Boolean,
     playerReady: Boolean,
+    updateVersion: String?,
+    onInstallUpdate: () -> Unit,
     onImport: () -> Unit,
+    onImportFolder: () -> Unit,
+    onPlayAll: () -> Unit,
     onAddDemo: () -> Unit,
     onAddHoteiDemo: () -> Unit,
     onPlay: (Track) -> Unit,
@@ -62,11 +67,44 @@ fun LibraryScreen(
         item {
             DeviceCard(deviceInfo = deviceInfo, batterySaver = batterySaver)
         }
+        if (updateVersion != null) {
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "Update $updateVersion available",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            "Download the newer APK and install it over this build.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(onClick = onInstallUpdate, modifier = Modifier.fillMaxWidth()) {
+                            Text("Download & install")
+                        }
+                    }
+                }
+            }
+        }
         item {
-            Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Import audio")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(onClick = onImport, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Import files")
+                }
+                OutlinedButton(onClick = onImportFolder, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Analyse folder")
+                }
             }
         }
         item {
@@ -74,6 +112,19 @@ fun LibraryScreen(
                 Icon(Icons.Filled.MusicNote, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text("Hotei demo — song + 89 kicks")
+            }
+        }
+        if (entries.any { it.status == AnalysisStatus.Ready || it.status == AnalysisStatus.Failed }) {
+            item {
+                OutlinedButton(
+                    onClick = onPlayAll,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = playerReady,
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Play all")
+                }
             }
         }
         if (entries.isEmpty()) {
@@ -219,7 +270,7 @@ private fun statusText(entry: LibraryEntry): String = when (entry.status) {
     AnalysisStatus.Pending -> "Waiting to analyze"
     AnalysisStatus.Analyzing -> "Analyzing bass ${(entry.progress * 100).roundToInt()}%"
     AnalysisStatus.Ready -> "Haptics ready"
-    AnalysisStatus.Failed -> "Analysis failed — plays without haptics"
+    AnalysisStatus.Failed -> "Analysis failed — ${entry.failure ?: "plays without haptics"}"
 }
 
 @Composable

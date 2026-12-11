@@ -19,7 +19,14 @@ import kotlin.math.roundToInt
  * previous push's frame: the one-frame hold is what makes the onset check
  * possible.
  */
-class LiveAnalyzer(private val frameMs: Int = 10) {
+class LiveAnalyzer(
+    private val frameMs: Int = 10,
+    sensitivity: Float = 0.5f,
+    private val kickDetection: Boolean = true,
+) {
+    private val onsetFloor = 0.32f - 0.20f * sensitivity.coerceIn(0f, 1f)
+    private val minOnsetPeak = 0.010f - 0.006f * sensitivity.coerceIn(0f, 1f)
+    private val lowOnsetFloor = 0.10f - 0.04f * sensitivity.coerceIn(0f, 1f)
 
     data class Frame(
         val index: Long,
@@ -47,8 +54,10 @@ class LiveAnalyzer(private val frameMs: Int = 10) {
 
     private var previousBandRaw = 0f
     private var previousBandPeak = 0f
+    private var previousLowRaw = 0f
     private var previousDiff = 0f
     private var previousDiff2 = 0f
+    private var previousLowDiff = 0f
     private var lastOnset = -100L
 
     private val tail = FloatArray(TAIL_FRAMES)
@@ -71,8 +80,10 @@ class LiveAnalyzer(private val frameMs: Int = 10) {
         follower = 0f
         previousBandRaw = 0f
         previousBandPeak = 0f
+        previousLowRaw = 0f
         previousDiff = 0f
         previousDiff2 = 0f
+        previousLowDiff = 0f
         lastOnset = -100L
     }
 
@@ -116,18 +127,32 @@ class LiveAnalyzer(private val frameMs: Int = 10) {
         } else {
             0f
         }
+        val lowDiff = if (hasPending) {
+            (low - previousLowRaw).coerceAtLeast(0f)
+        } else {
+            0f
+        }
         val fluxNow = diff * bandScale
         val fluxPrevious = previousDiff * bandScale
         val fluxPrevious2 = previousDiff2 * bandScale
+        val lowFluxPrevious = previousLowDiff * lowScale
+
+        val lowConfirmed = lowFluxPrevious >= lowOnsetFloor &&
+            pendingLowNorm >= MIN_LOW_ONSET
+        // A clean kick can stand out in the kick band while the bass is already
+        // loud, so a very strong band attack is enough on its own.
+        val strongBand = fluxPrevious >= onsetFloor * 2.5f
 
         val onsetFrame = frameIndex - 1
         var onset = false
-        if (hasPending &&
+        if (kickDetection &&
+            hasPending &&
             onsetFrame >= 0 &&
-            fluxPrevious >= ONSET_FLOOR &&
+            fluxPrevious >= onsetFloor &&
             fluxPrevious >= fluxPrevious2 &&
             fluxPrevious >= fluxNow &&
-            previousBandPeak > MIN_ONSET_PEAK &&
+            previousBandPeak > minOnsetPeak &&
+            (lowConfirmed || strongBand) &&
             onsetFrame - lastOnset >= ONSET_GAP
         ) {
             val strength = (0.55f + 0.45f * pendingLowNorm).coerceAtMost(1f)
@@ -154,8 +179,10 @@ class LiveAnalyzer(private val frameMs: Int = 10) {
 
         previousDiff2 = previousDiff
         previousDiff = diff
+        previousLowDiff = lowDiff
         previousBandRaw = band
         previousBandPeak = band
+        previousLowRaw = low
         frameIndex++
         hasPending = true
         return out
@@ -190,9 +217,8 @@ class LiveAnalyzer(private val frameMs: Int = 10) {
         const val HOLD_DECAY = 0.999f
         const val MIN_REF_LOW = 0.010f
         const val MIN_REF_BAND = 0.004f
-        const val MIN_ONSET_PEAK = 0.006f
-        const val ONSET_FLOOR = 0.20f
-        const val ONSET_GAP = 6L
+        const val MIN_LOW_ONSET = 0.10f
+        const val ONSET_GAP = 12L
         const val TAIL_FRAMES = 8
 
         const val BASS_ATTACK = 0.20f

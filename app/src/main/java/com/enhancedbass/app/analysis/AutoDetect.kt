@@ -14,24 +14,47 @@ import kotlin.math.roundToInt
 object AutoDetect {
     private const val PERCENTILE = 0.99f
     private const val ONSET_FLOOR = 0.20f
-    private const val ONSET_GAP_FRAMES = 6
+    private const val ONSET_GAP_FRAMES = 10
     private const val ONSET_RADIUS = 2
+
+    /** A weaker repeat this soon after a hit is the same kick's body, not a new kick. */
+    private const val DOUBLE_GAP_FRAMES = 16
+    private const val DOUBLE_RATIO = 1.35f
+
+    /** Experimental drum check: a mid-band attack confirms the kick. */
+    private const val MID_ONSET_FLOOR = 0.12f
+    private const val MID_STRONG_LEVEL = 0.88f
 
     private const val BASS_ATTACK = 0.20f
     private const val BASS_RELEASE = 0.05f
     private const val BASS_GATE = 0.06f
     private const val BASS_LEVEL = 0.50f
 
-    /** True at each detected kick attack frame. */
-    fun kickOnsets(band: FloatArray): BooleanArray {
+    private const val DUCK_MS = 140
+    private const val DUCK_LEVEL = 0.25f
+
+    /**
+     * True at each detected kick attack frame.
+     *
+     * [mid] is optional; when [confirmWithMid] is set a kick needs a mid-band
+     * attack too, unless the low kick band is already dominant. That rejects
+     * bass slides and low room noise without losing a clean 808-style kick.
+     */
+    fun kickOnsets(
+        band: FloatArray,
+        mid: FloatArray? = null,
+        confirmWithMid: Boolean = false,
+    ): BooleanArray {
         val count = band.size
         val onsets = BooleanArray(count)
         if (count <= ONSET_RADIUS * 2) return onsets
 
         val bandNorm = normalize(band, count)
-        val flux = FloatArray(count)
-        for (i in 1 until count) {
-            flux[i] = (bandNorm[i] - bandNorm[i - 1]).coerceAtLeast(0f)
+        val flux = fluxOf(bandNorm, count)
+        val midFlux = if (confirmWithMid && mid != null && mid.size >= count) {
+            fluxOf(normalize(mid, count), count)
+        } else {
+            null
         }
 
         var last = -ONSET_GAP_FRAMES
@@ -46,9 +69,10 @@ object AutoDetect {
                 }
             }
             if (!isPeak) continue
+            if (midFlux != null && !hasMidAttack(midFlux, i, bandNorm[i])) continue
 
             if (i - last < ONSET_GAP_FRAMES) {
-                // Two attacks inside one 60 ms window: keep the stronger one.
+                // Two attacks inside one 100 ms window: keep the stronger one.
                 if (last >= 0 && value > flux[last]) {
                     onsets[last] = false
                     onsets[i] = true
@@ -56,10 +80,57 @@ object AutoDetect {
                 }
                 continue
             }
+            if (last >= 0 &&
+                i - last < DOUBLE_GAP_FRAMES &&
+                value < flux[last] * DOUBLE_RATIO
+            ) {
+                // The body of the previous kick, not a second hit.
+                continue
+            }
             onsets[i] = true
             last = i
         }
         return onsets
+    }
+
+    /**
+     * Pulls the sustain down around each kick so a repeating kick is felt as a
+     * kick instead of a constant bass rumble. The level recovers over 140 ms.
+     */
+    fun duckBassForKicks(
+        bass: ByteArray,
+        onsets: BooleanArray,
+        frameMs: Int,
+    ): ByteArray {
+        if (frameMs <= 0 || bass.isEmpty()) return bass
+        val frames = (DUCK_MS / frameMs).coerceAtLeast(1)
+        val out = bass.copyOf()
+        for (i in onsets.indices) {
+            if (!onsets[i]) continue
+            val end = minOf(i + frames, out.size)
+            for (j in i until end) {
+                val factor = DUCK_LEVEL +
+                    (1f - DUCK_LEVEL) * ((j - i).toFloat() / frames)
+                val value = (out[j].toInt() and 0xFF) * factor
+                out[j] = value.roundToInt().coerceIn(0, 255).toByte()
+            }
+        }
+        return out
+    }
+
+    private fun fluxOf(normalized: FloatArray, count: Int): FloatArray =
+        FloatArray(count) { i ->
+            if (i == 0) 0f else (normalized[i] - normalized[i - 1]).coerceAtLeast(0f)
+        }
+
+    private fun hasMidAttack(midFlux: FloatArray, index: Int, bandLevel: Float): Boolean {
+        if (bandLevel >= MID_STRONG_LEVEL) return true
+        val from = (index - 1).coerceAtLeast(0)
+        val to = (index + 1).coerceAtMost(midFlux.lastIndex)
+        for (j in from..to) {
+            if (midFlux[j] >= MID_ONSET_FLOOR) return true
+        }
+        return false
     }
 
     /** Sustained bass level, 0..[BASS_LEVEL], with a soft gate and fast decay. */

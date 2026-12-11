@@ -128,8 +128,13 @@ class LiveHapticsService : Service() {
             },
         )
 
+        val kickDetection = if (mic) {
+            settings.micKicks.value
+        } else {
+            settings.systemKicks.value
+        }
         if (mic) {
-            captureJob = scope.launch(Dispatchers.IO) { captureLoop(null) }
+            captureJob = scope.launch(Dispatchers.IO) { captureLoop(null, kickDetection) }
             return
         }
 
@@ -167,10 +172,15 @@ class LiveHapticsService : Service() {
             Handler(Looper.getMainLooper()),
         )
 
-        captureJob = scope.launch(Dispatchers.IO) { captureLoop(mediaProjection) }
+        captureJob = scope.launch(Dispatchers.IO) {
+            captureLoop(mediaProjection, kickDetection)
+        }
     }
 
-    private suspend fun captureLoop(mediaProjection: MediaProjection?) {
+    private suspend fun captureLoop(
+        mediaProjection: MediaProjection?,
+        kickDetection: Boolean,
+    ) {
         val record = try {
             openRecord(mediaProjection)
         } catch (t: Throwable) {
@@ -197,11 +207,20 @@ class LiveHapticsService : Service() {
             }
             holder.setStatus(LiveStatus.Waiting)
 
-            val lowA = Biquad.lowPass(SAMPLE_RATE, 120.0)
-            val lowB = Biquad.lowPass(SAMPLE_RATE, 120.0)
-            val bandHigh = Biquad.highPass(SAMPLE_RATE, 90.0)
-            val bandLow = Biquad.lowPass(SAMPLE_RATE, 250.0)
-            val analyzer = LiveAnalyzer(FRAME_MS)
+            val bassCutoff = settings.bassCutoffHz.value.toDouble()
+            val kickLow = settings.kickLowHz.value.toDouble()
+            val lowA = Biquad.lowPass(SAMPLE_RATE, bassCutoff)
+            val lowB = Biquad.lowPass(SAMPLE_RATE, bassCutoff)
+            val bandHigh = Biquad.highPass(SAMPLE_RATE, kickLow)
+            val bandLow = Biquad.lowPass(
+                SAMPLE_RATE,
+                (kickLow * 2.8).coerceAtMost(500.0),
+            )
+            val analyzer = LiveAnalyzer(
+                frameMs = FRAME_MS,
+                sensitivity = settings.liveSensitivity.value,
+                kickDetection = kickDetection,
+            )
             val samplesPerFrame = SAMPLE_RATE * FRAME_MS / 1_000
             val buffer = ShortArray(SAMPLE_RATE * READ_MS / 1_000 * 2)
 
@@ -294,25 +313,39 @@ class LiveHapticsService : Service() {
         )
         if (minBytes <= 0) return null
         val bufferBytes = max(minBytes, SAMPLE_RATE / 5 * 2 * 2)
-        val builder = AudioRecord.Builder()
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(bufferBytes)
-        if (mediaProjection == null) {
-            builder.setAudioSource(MediaRecorder.AudioSource.MIC)
-        } else {
+        if (mediaProjection != null) {
             val config = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 .build()
-            builder.setAudioPlaybackCaptureConfig(config)
-        }
-        val record = builder.build()
-        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            val record = AudioRecord.Builder()
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferBytes)
+                .setAudioPlaybackCaptureConfig(config)
+                .build()
+            if (record.state == AudioRecord.STATE_INITIALIZED) return record
             record.release()
             return null
         }
-        return record
+
+        // UNPROCESSED avoids the OEM voice-processing chain that can pause
+        // other media on some phones; fall back to the plain microphone.
+        for (source in MIC_SOURCES) {
+            val record = try {
+                AudioRecord.Builder()
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(bufferBytes)
+                    .setAudioSource(source)
+                    .build()
+            } catch (t: Throwable) {
+                Log.w(TAG, "Microphone source $source unavailable", t)
+                null
+            }
+            if (record != null && record.state == AudioRecord.STATE_INITIALIZED) return record
+            record?.release()
+        }
+        return null
     }
 
     /** One 20 ms step, with the user's live sync delay applied. */
@@ -452,6 +485,11 @@ class LiveHapticsService : Service() {
         private const val EXTRA_RESULT_DATA = "result_data"
         private const val EXTRA_SOURCE = "source"
         private const val SOURCE_MIC = "mic"
+
+        private val MIC_SOURCES = intArrayOf(
+            MediaRecorder.AudioSource.UNPROCESSED,
+            MediaRecorder.AudioSource.MIC,
+        )
 
         private const val SAMPLE_RATE = 48_000
         private const val FRAME_MS = 10

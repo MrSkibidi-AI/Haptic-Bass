@@ -13,8 +13,10 @@ class LiveAnalyzerTest {
         band: (Int) -> Float,
         kickLengthMs: Int = 20,
         kickDecayPercent: Int = 60,
+        sensitivity: Float = 0.5f,
+        kickDetection: Boolean = true,
     ): List<LiveAnalyzer.Frame> {
-        val analyzer = LiveAnalyzer()
+        val analyzer = LiveAnalyzer(sensitivity = sensitivity, kickDetection = kickDetection)
         val out = ArrayList<LiveAnalyzer.Frame>(frames)
         for (i in 0 until frames) {
             analyzer.push(low(i), band(i), kickLengthMs, kickDecayPercent)?.let(out::add)
@@ -62,6 +64,33 @@ class LiveAnalyzerTest {
         // 100 frames after the note ends, the follower has released and is gated.
         assertTrue(out[315].bass < 0.02f)
         assertEquals(0, out[50].bass.toInt())
+    }
+
+    @Test
+    fun kickDetectionCanBeTurnedOffForMicrophoneNoise() {
+        val out = run(
+            frames = 300,
+            low = { 0.2f },
+            band = { i -> if (i % 20 == 0) 0.7f else 0.03f },
+            kickDetection = false,
+        )
+        assertTrue(out.none { it.onset })
+        assertTrue(out.any { it.bass > 0.1f })
+    }
+
+    @Test
+    fun rapidNoiseCannotFireMoreThanEightTimesPerSecond() {
+        val out = run(
+            frames = 400,
+            low = { 0.2f },
+            band = { i -> if (i % 4 == 0) 0.8f else 0.03f },
+        )
+        val onsets = out.filter { it.onset }.map { it.index }
+        assertTrue(onsets.isNotEmpty())
+        assertTrue(
+            "onsets were ${onsets.take(20)}",
+            onsets.zipWithNext().all { (a, b) -> b - a >= 10 },
+        )
     }
 
     @Test

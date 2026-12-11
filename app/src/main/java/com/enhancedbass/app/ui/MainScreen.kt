@@ -59,6 +59,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 @Composable
 fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val entries by viewModel.entries.collectAsStateWithLifecycle()
+    val libraryMessage by viewModel.libraryMessage.collectAsStateWithLifecycle()
     val playerState by viewModel.player.collectAsStateWithLifecycle()
     val hapticsEnabled by viewModel.hapticsEnabled.collectAsStateWithLifecycle()
     val bassGain by viewModel.bassGain.collectAsStateWithLifecycle()
@@ -77,6 +78,15 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
     val liveMessage by viewModel.liveMessage.collectAsStateWithLifecycle()
     val liveDelay by viewModel.liveDelay.collectAsStateWithLifecycle()
     val liveMic by viewModel.liveMic.collectAsStateWithLifecycle()
+    val micKicks by viewModel.micKicks.collectAsStateWithLifecycle()
+    val systemKicks by viewModel.systemKicks.collectAsStateWithLifecycle()
+    val liveSensitivity by viewModel.liveSensitivity.collectAsStateWithLifecycle()
+    val bassCutoff by viewModel.bassCutoff.collectAsStateWithLifecycle()
+    val kickLow by viewModel.kickLow.collectAsStateWithLifecycle()
+    val autoRecover by viewModel.autoRecover.collectAsStateWithLifecycle()
+    val drumAware by viewModel.drumAware.collectAsStateWithLifecycle()
+    val autoUpdate by viewModel.autoUpdate.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val projectionManager = remember {
@@ -151,6 +161,15 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
         }
     }
 
+    val folderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importFolder(uri)
+            tabName = Tab.Library.name
+        }
+    }
+
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { }
@@ -163,6 +182,12 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
         } else {
             viewModel.cancelLiveStart()
         }
+    }
+
+    LaunchedEffect(libraryMessage) {
+        val text = libraryMessage ?: return@LaunchedEffect
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        viewModel.clearLibraryMessage()
     }
 
     LaunchedEffect(Unit) {
@@ -209,7 +234,15 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                     deviceInfo = viewModel.deviceInfo,
                     batterySaver = batterySaver,
                     playerReady = playerState.connected,
+                    updateVersion = (updateState as? com.enhancedbass.app.update.UpdateState.Available)
+                        ?.version,
+                    onInstallUpdate = viewModel::installUpdate,
                     onImport = { importLauncher.launch(arrayOf("audio/*")) },
+                    onImportFolder = { folderLauncher.launch(null) },
+                    onPlayAll = {
+                        viewModel.playAll()
+                        tabName = Tab.Player.name
+                    },
                     onAddDemo = viewModel::addDemo,
                     onAddHoteiDemo = viewModel::addHoteiDemo,
                     onPlay = { track ->
@@ -228,6 +261,8 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                     tapRecording = tapRecording,
                     tapLeadMs = tapLead,
                     onTogglePlayback = viewModel::togglePlayback,
+                    onNext = viewModel::skipToNext,
+                    onPrevious = viewModel::skipToPrevious,
                     onSeek = viewModel::seekTo,
                     onHapticsEnabledChange = viewModel::setHapticsEnabled,
                     onOpenLibrary = { tabName = Tab.Library.name },
@@ -258,10 +293,16 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                     hasVibrator = viewModel.deviceInfo.hasVibrator,
                     enabled = hapticsEnabled,
                     mic = liveMic,
+                    kickDetection = if (liveMic) micKicks else systemKicks,
+                    sensitivity = liveSensitivity,
                     onMicChange = {
                         viewModel.setLiveMic(it)
                         viewModel.cancelLiveStart()
                     },
+                    onKickDetectionChange = {
+                        if (liveMic) viewModel.setMicKicks(it) else viewModel.setSystemKicks(it)
+                    },
+                    onSensitivityChange = viewModel::setLiveSensitivity,
                     onStart = {
                         if (liveMic) {
                             if (ContextCompat.checkSelfPermission(
@@ -328,6 +369,12 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                     offsetMs = offset,
                     kickLengthMs = kickLength,
                     kickDecayPercent = kickDecay,
+                    bassCutoffHz = bassCutoff,
+                    kickLowHz = kickLow,
+                    autoRecover = autoRecover,
+                    drumAware = drumAware,
+                    autoUpdate = autoUpdate,
+                    updateState = updateState,
                     deviceInfo = viewModel.deviceInfo,
                     onEnabledChange = viewModel::setHapticsEnabled,
                     onBassGainChange = viewModel::setBassGain,
@@ -336,6 +383,14 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                     onOffsetChange = viewModel::setTimingOffset,
                     onKickLengthChange = viewModel::setKickLength,
                     onKickDecayChange = viewModel::setKickDecay,
+                    onBassCutoffChange = viewModel::setBassCutoff,
+                    onKickLowChange = viewModel::setKickLow,
+                    onAutoRecoverChange = viewModel::setAutoRecover,
+                    onDrumAwareChange = viewModel::setDrumAware,
+                    onAutoUpdateChange = viewModel::setAutoUpdate,
+                    onReanalyze = viewModel::reanalyzeAll,
+                    onCheckUpdates = viewModel::checkForUpdates,
+                    onInstallUpdate = viewModel::installUpdate,
                 )
             }
         }

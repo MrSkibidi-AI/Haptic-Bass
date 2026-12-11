@@ -15,6 +15,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.enhancedbass.app.EnhancedBassApp
+import com.enhancedbass.app.data.AnalysisStatus
 import com.enhancedbass.app.data.HapticClip
 import com.enhancedbass.app.data.HapticLane
 import com.enhancedbass.app.data.LibraryEntry
@@ -55,6 +56,8 @@ data class PlayerUiState(
     val loopStartMs: Long? = null,
     val loopEndMs: Long? = null,
     val looping: Boolean = false,
+    val hasNext: Boolean = false,
+    val hasPrevious: Boolean = false,
 )
 
 data class DeviceInfo(
@@ -67,6 +70,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as EnhancedBassApp).container
 
     val entries = container.library.entries
+    val libraryMessage = container.library.message
     val hapticsEnabled = container.settings.enabled
     val bassGain = container.settings.bassGain
     val kickGain = container.settings.kickGain
@@ -84,6 +88,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val liveMessage = container.live.message
     val liveDelay = container.settings.liveDelayMs
     val liveMic = container.settings.liveMic
+    val micKicks = container.settings.micKicks
+    val systemKicks = container.settings.systemKicks
+    val liveSensitivity = container.settings.liveSensitivity
+    val bassCutoff = container.settings.bassCutoffHz
+    val kickLow = container.settings.kickLowHz
+    val autoRecover = container.settings.autoRecover
+    val drumAware = container.settings.drumAware
+    val autoUpdate = container.settings.autoUpdate
+    val updateState = container.updates.state
 
     val deviceInfo = DeviceInfo(
         hasVibrator = container.device.hasVibrator,
@@ -111,9 +124,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         connect()
+        if (container.settings.autoUpdate.value) container.updates.check(silent = true)
     }
 
     fun import(uri: Uri) = container.library.import(uri)
+
+    fun importFolder(uri: Uri) = container.library.importFolder(uri)
+
+    fun clearLibraryMessage() = container.library.clearMessage()
 
     fun addDemo() = container.library.addDemo()
 
@@ -131,7 +149,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun prepareLive() {
         // Two haptic sources would cancel each other on the single motor.
-        controller?.pause()
+        val mediaController = controller
+        if (mediaController?.isPlaying == true) mediaController.pause()
         container.manualTaps.setRecording(false)
         container.live.setStatus(LiveStatus.Starting)
     }
@@ -143,6 +162,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setLiveDelay(value: Int) = container.settings.setLiveDelay(value)
 
     fun setLiveMic(value: Boolean) = container.settings.setLiveMic(value)
+
+    fun setMicKicks(value: Boolean) = container.settings.setMicKicks(value)
+
+    fun setSystemKicks(value: Boolean) = container.settings.setSystemKicks(value)
+
+    fun setLiveSensitivity(value: Float) = container.settings.setLiveSensitivity(value)
+
+    fun setBassCutoff(value: Int) = container.settings.setBassCutoff(value)
+
+    fun setKickLow(value: Int) = container.settings.setKickLow(value)
+
+    fun setAutoRecover(value: Boolean) = container.settings.setAutoRecover(value)
+
+    fun setDrumAware(value: Boolean) = container.settings.setDrumAware(value)
+
+    fun setAutoUpdate(value: Boolean) = container.settings.setAutoUpdate(value)
+
+    fun reanalyzeAll() = container.library.reanalyzeAll()
+
+    fun checkForUpdates() = container.updates.check()
+
+    fun installUpdate() = container.updates.install()
 
     fun remove(track: Track) = container.library.remove(track)
 
@@ -156,15 +197,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val item = MediaItem.Builder()
+        val library = entries.value
+        val items = library.map { mediaItem(it.track) }
+        val index = library.indexOfFirst { it.track.id == track.id }
+        if (index >= 0 && items.size > 1) {
+            mediaController.setMediaItems(items, index, 0L)
+        } else {
+            mediaController.setMediaItem(mediaItem(track))
+        }
+        mediaController.prepare()
+        mediaController.play()
+    }
+
+    fun playAll() {
+        val first = entries.value.firstOrNull {
+            it.status == AnalysisStatus.Ready || it.status == AnalysisStatus.Failed
+        } ?: entries.value.firstOrNull() ?: return
+        play(first.track)
+    }
+
+    fun skipToNext() {
+        val mediaController = controller ?: return
+        if (mediaController.hasNextMediaItem()) mediaController.seekToNextMediaItem()
+    }
+
+    fun skipToPrevious() {
+        val mediaController = controller ?: return
+        if (mediaController.hasPreviousMediaItem()) {
+            mediaController.seekToPreviousMediaItem()
+        } else {
+            mediaController.seekTo(0)
+        }
+    }
+
+    private fun mediaItem(track: Track): MediaItem =
+        MediaItem.Builder()
             .setUri(track.uri)
             .setMediaId(track.id)
             .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).build())
             .build()
-        mediaController.setMediaItem(item)
-        mediaController.prepare()
-        mediaController.play()
-    }
 
     fun togglePlayback() {
         val mediaController = controller ?: return
@@ -537,6 +608,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             loopStartMs = if (sameItem) previous.loopStartMs else null,
             loopEndMs = if (sameItem) previous.loopEndMs else null,
             looping = sameItem && previous.looping,
+            hasNext = mediaController.hasNextMediaItem(),
+            hasPrevious = mediaController.hasPreviousMediaItem(),
         )
     }
 

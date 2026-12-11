@@ -22,6 +22,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -40,7 +41,11 @@ fun LiveScreen(
     hasVibrator: Boolean,
     enabled: Boolean,
     mic: Boolean,
+    kickDetection: Boolean,
+    sensitivity: Float,
     onMicChange: (Boolean) -> Unit,
+    onKickDetectionChange: (Boolean) -> Unit,
+    onSensitivityChange: (Float) -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onDelayChange: (Int) -> Unit,
@@ -108,6 +113,38 @@ fun LiveScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Kick detection", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            if (mic) {
+                                "Off by default: the microphone also hears the vibration " +
+                                    "motor and room noise."
+                            } else {
+                                "Adds sharp taps on kicks. Turn it off to feel only bass."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = kickDetection,
+                        onCheckedChange = onKickDetectionChange,
+                        enabled = hasVibrator,
+                    )
+                }
+                if (kickDetection) {
+                    Text(
+                        "Kick sensitivity ${(sensitivity * 100).roundToInt()}%",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Slider(
+                        value = sensitivity,
+                        onValueChange = onSensitivityChange,
+                        valueRange = 0f..1f,
+                        enabled = hasVibrator,
+                    )
+                }
                 Text(
                     statusText(status),
                     style = MaterialTheme.typography.titleMedium,
@@ -129,7 +166,11 @@ fun LiveScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    "Kicks felt: $kicks",
+                    if (kickDetection) {
+                        "Kicks felt: $kicks"
+                    } else {
+                        "Bass only — enable kick detection when the source is clean."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

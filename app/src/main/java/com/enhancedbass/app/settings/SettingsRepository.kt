@@ -44,6 +44,36 @@ class SettingsRepository(context: Context) {
     private val _liveMic = MutableStateFlow(prefs.getBoolean(KEY_LIVE_MIC, false))
     val liveMic: StateFlow<Boolean> = _liveMic.asStateFlow()
 
+    private val _micKicks = MutableStateFlow(prefs.getBoolean(KEY_MIC_KICKS, false))
+    val micKicks: StateFlow<Boolean> = _micKicks.asStateFlow()
+
+    private val _systemKicks = MutableStateFlow(prefs.getBoolean(KEY_SYSTEM_KICKS, false))
+    val systemKicks: StateFlow<Boolean> = _systemKicks.asStateFlow()
+
+    private val _liveSensitivity = MutableStateFlow(
+        prefs.getFloat(KEY_LIVE_SENSITIVITY, 0.5f).coerceIn(0f, 1f),
+    )
+    val liveSensitivity: StateFlow<Float> = _liveSensitivity.asStateFlow()
+
+    private val _bassCutoffHz = MutableStateFlow(
+        prefs.getInt(KEY_BASS_CUTOFF, 120).coerceIn(60, 160),
+    )
+    val bassCutoffHz: StateFlow<Int> = _bassCutoffHz.asStateFlow()
+
+    private val _kickLowHz = MutableStateFlow(
+        prefs.getInt(KEY_KICK_LOW, 90).coerceIn(60, 150),
+    )
+    val kickLowHz: StateFlow<Int> = _kickLowHz.asStateFlow()
+
+    private val _autoRecover = MutableStateFlow(prefs.getBoolean(KEY_AUTO_RECOVER, true))
+    val autoRecover: StateFlow<Boolean> = _autoRecover.asStateFlow()
+
+    private val _drumAware = MutableStateFlow(prefs.getBoolean(KEY_DRUM_AWARE, false))
+    val drumAware: StateFlow<Boolean> = _drumAware.asStateFlow()
+
+    private val _autoUpdate = MutableStateFlow(prefs.getBoolean(KEY_AUTO_UPDATE, true))
+    val autoUpdate: StateFlow<Boolean> = _autoUpdate.asStateFlow()
+
     fun setEnabled(value: Boolean) {
         _enabled.value = value
         prefs.edit().putBoolean(KEY_ENABLED, value).apply()
@@ -101,6 +131,49 @@ class SettingsRepository(context: Context) {
         prefs.edit().putBoolean(KEY_LIVE_MIC, value).apply()
     }
 
+    fun setMicKicks(value: Boolean) {
+        _micKicks.value = value
+        prefs.edit().putBoolean(KEY_MIC_KICKS, value).apply()
+    }
+
+    fun setSystemKicks(value: Boolean) {
+        _systemKicks.value = value
+        prefs.edit().putBoolean(KEY_SYSTEM_KICKS, value).apply()
+    }
+
+    fun setLiveSensitivity(value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        _liveSensitivity.value = clamped
+        prefs.edit().putFloat(KEY_LIVE_SENSITIVITY, clamped).apply()
+    }
+
+    fun setBassCutoff(value: Int) {
+        val clamped = value.coerceIn(60, 160)
+        _bassCutoffHz.value = clamped
+        prefs.edit().putInt(KEY_BASS_CUTOFF, clamped).apply()
+    }
+
+    fun setKickLow(value: Int) {
+        val clamped = value.coerceIn(60, 150)
+        _kickLowHz.value = clamped
+        prefs.edit().putInt(KEY_KICK_LOW, clamped).apply()
+    }
+
+    fun setAutoRecover(value: Boolean) {
+        _autoRecover.value = value
+        prefs.edit().putBoolean(KEY_AUTO_RECOVER, value).apply()
+    }
+
+    fun setDrumAware(value: Boolean) {
+        _drumAware.value = value
+        prefs.edit().putBoolean(KEY_DRUM_AWARE, value).apply()
+    }
+
+    fun setAutoUpdate(value: Boolean) {
+        _autoUpdate.value = value
+        prefs.edit().putBoolean(KEY_AUTO_UPDATE, value).apply()
+    }
+
     private companion object {
         const val KEY_ENABLED = "haptics_enabled"
         const val KEY_BASS_GAIN = "haptics_bass_gain"
@@ -112,5 +185,13 @@ class SettingsRepository(context: Context) {
         const val KEY_KICK_DECAY = "kick_decay_percent"
         const val KEY_LIVE_DELAY = "live_delay_ms"
         const val KEY_LIVE_MIC = "live_mic"
+        const val KEY_MIC_KICKS = "mic_kicks"
+        const val KEY_SYSTEM_KICKS = "system_kicks"
+        const val KEY_LIVE_SENSITIVITY = "live_sensitivity"
+        const val KEY_BASS_CUTOFF = "bass_cutoff_hz"
+        const val KEY_KICK_LOW = "kick_low_hz"
+        const val KEY_AUTO_RECOVER = "auto_recover"
+        const val KEY_DRUM_AWARE = "drum_aware"
+        const val KEY_AUTO_UPDATE = "auto_update"
     }
 }

@@ -7,6 +7,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import com.enhancedbass.app.haptics.HapticTrack
+import com.enhancedbass.app.settings.SettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -16,22 +17,28 @@ import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-class BassAnalyzer(private val context: Context) {
+class BassAnalyzer(
+    private val context: Context,
+    private val settings: SettingsRepository,
+) {
 
     suspend fun analyze(
         uri: Uri,
         onProgress: (Float) -> Unit = {},
     ): HapticTrack = withContext(Dispatchers.Default) {
+        val bassCutoffHz = settings.bassCutoffHz.value.toDouble()
+        val kickLowHz = settings.kickLowHz.value.toDouble()
+        val drumAware = settings.drumAware.value
         val extractor = MediaExtractor()
         try {
             if (uri.scheme == "file") {
                 val path = uri.path ?: error("Missing file path")
                 extractor.setDataSource(path)
-                decode(extractor, onProgress)
+                decode(extractor, onProgress, bassCutoffHz, kickLowHz, drumAware)
             } else {
                 context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
                     extractor.setDataSource(pfd.fileDescriptor)
-                    decode(extractor, onProgress)
+                    decode(extractor, onProgress, bassCutoffHz, kickLowHz, drumAware)
                 } ?: error("Could not open audio file")
             }
         } finally {
@@ -42,6 +49,9 @@ class BassAnalyzer(private val context: Context) {
     private suspend fun decode(
         extractor: MediaExtractor,
         onProgress: (Float) -> Unit,
+        bassCutoffHz: Double,
+        kickLowHz: Double,
+        drumAware: Boolean,
     ): HapticTrack {
         val trackIndex = (0 until extractor.trackCount).firstOrNull { index ->
             extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)
@@ -66,6 +76,8 @@ class BassAnalyzer(private val context: Context) {
                     MediaFormat.KEY_PCM_ENCODING,
                     AudioFormat.ENCODING_PCM_16BIT,
                 ),
+                bassCutoffHz = bassCutoffHz,
+                kickLowHz = kickLowHz,
             )
 
             val info = MediaCodec.BufferInfo()
@@ -126,6 +138,8 @@ class BassAnalyzer(private val context: Context) {
                                 MediaFormat.KEY_PCM_ENCODING,
                                 processor.encoding,
                             ),
+                            bassCutoffHz = bassCutoffHz,
+                            kickLowHz = kickLowHz,
                         )
                     }
 
@@ -162,7 +176,13 @@ class BassAnalyzer(private val context: Context) {
 
             onProgress(1f)
             val decoded = processor.finish()
-            return buildTrack(decoded.low, decoded.band, processor.frameMs)
+            return buildTrack(
+                decoded.low,
+                decoded.band,
+                decoded.mid,
+                processor.frameMs,
+                drumAware,
+            )
         } finally {
             try {
                 codec.stop()
@@ -179,13 +199,23 @@ class BassAnalyzer(private val context: Context) {
     private fun buildTrack(
         frames: FloatArray,
         bandFrames: FloatArray,
+        midFrames: FloatArray,
         frameMs: Int,
+        drumAware: Boolean,
     ): HapticTrack {
         if (frames.isEmpty()) error("No audio decoded")
 
         val normalized = AutoDetect.normalize(frames)
-        val onsets = AutoDetect.kickOnsets(bandFrames)
-        val bassBytes = AutoDetect.bassLane(frames)
+        val onsets = AutoDetect.kickOnsets(
+            bandFrames,
+            mid = midFrames,
+            confirmWithMid = drumAware,
+        )
+        val bassBytes = AutoDetect.duckBassForKicks(
+            AutoDetect.bassLane(frames),
+            onsets,
+            frameMs,
+        )
         val kickBytes = ByteArray(frames.size)
         var tap = 0f
         var tapHold = 0
@@ -240,8 +270,6 @@ class BassAnalyzer(private val context: Context) {
         }
 
     private companion object {
-        const val BASS_MAX_HZ = 120.0
-
         /** Two 10 ms frames: a full-strength tap, no decaying tail. */
         const val TAP_HOLD_FRAMES = 1
         const val WAVEFORM_BINS = 1500
@@ -250,6 +278,7 @@ class BassAnalyzer(private val context: Context) {
     private data class DecodedFrames(
         val low: FloatArray,
         val band: FloatArray,
+        val mid: FloatArray,
     )
 
     private class FrameProcessor {
@@ -264,36 +293,64 @@ class BassAnalyzer(private val context: Context) {
         var samplesProcessed = 0L
             private set
 
-        private var biquad1 = Biquad.lowPass(sampleRate, BASS_MAX_HZ)
-        private var biquad2 = Biquad.lowPass(sampleRate, BASS_MAX_HZ)
-        private var bandHighPass = Biquad.highPass(sampleRate, 90.0)
-        private var bandLowPass = Biquad.lowPass(sampleRate, 250.0)
+        private var bassCutoffHz = 120.0
+        private var kickLowHz = 90.0
+        private var biquad1 = Biquad.lowPass(sampleRate, bassCutoffHz)
+        private var biquad2 = Biquad.lowPass(sampleRate, bassCutoffHz)
+        private var bandHighPass = Biquad.highPass(sampleRate, kickLowHz)
+        private var bandLowPass = Biquad.lowPass(sampleRate, kickLowHz * 2.8)
+        private var midHighPass = Biquad.highPass(sampleRate, kickLowHz * 2.8)
+        private var midLowPass = Biquad.lowPass(sampleRate, kickLowHz * 2.8 * 3.0)
         private var samplesPerFrame = sampleRate * frameMs / 1000
         private val frames = ArrayList<Float>(4096)
         private val bandFrames = ArrayList<Float>(4096)
+        private val midFrames = ArrayList<Float>(4096)
 
         private var framePeak = 0.0
         private var bandPeak = 0.0
+        private var midPeak = 0.0
         private var frameSamples = 0
         private var channelSum = 0.0
         private var channelIndex = 0
 
-        fun configure(sampleRate: Int, channels: Int, encoding: Int) {
+        fun configure(
+            sampleRate: Int,
+            channels: Int,
+            encoding: Int,
+            bassCutoffHz: Double,
+            kickLowHz: Double,
+        ) {
             val sr = sampleRate.coerceAtLeast(8_000)
             val ch = channels.coerceAtLeast(1)
-            if (sr == this.sampleRate && ch == this.channels && encoding == this.encoding && frames.isEmpty()) {
+            val bass = bassCutoffHz.coerceIn(60.0, 160.0)
+            val kick = kickLowHz.coerceIn(60.0, 150.0)
+            if (sr == this.sampleRate &&
+                ch == this.channels &&
+                encoding == this.encoding &&
+                bass == this.bassCutoffHz &&
+                kick == this.kickLowHz &&
+                frames.isEmpty()
+            ) {
                 return
             }
             this.sampleRate = sr
             this.channels = ch
             this.encoding = encoding
-            biquad1 = Biquad.lowPass(sr, BASS_MAX_HZ)
-            biquad2 = Biquad.lowPass(sr, BASS_MAX_HZ)
-            bandHighPass = Biquad.highPass(sr, 90.0)
-            bandLowPass = Biquad.lowPass(sr, 250.0)
+            this.bassCutoffHz = bass
+            this.kickLowHz = kick
+            val kickHigh = (kick * 2.8).coerceAtMost(sr * 0.45)
+            val midLow = (kick * 2.8).coerceAtMost(sr * 0.40)
+            val midHigh = (kickHigh * 3.0).coerceAtMost(sr * 0.45)
+            biquad1 = Biquad.lowPass(sr, bass)
+            biquad2 = Biquad.lowPass(sr, bass)
+            bandHighPass = Biquad.highPass(sr, kick)
+            bandLowPass = Biquad.lowPass(sr, kickHigh)
+            midHighPass = Biquad.highPass(sr, midLow)
+            midLowPass = Biquad.lowPass(sr, midHigh)
             samplesPerFrame = (sr * frameMs / 1000).coerceAtLeast(1)
             framePeak = 0.0
             bandPeak = 0.0
+            midPeak = 0.0
             frameSamples = 0
             channelSum = 0.0
             channelIndex = 0
@@ -346,6 +403,10 @@ class BassAnalyzer(private val context: Context) {
             val bandAbs = abs(band)
             if (bandAbs > bandPeak) bandPeak = bandAbs
 
+            val mid = midLowPass.process(midHighPass.process(value))
+            val midAbs = abs(mid)
+            if (midAbs > midPeak) midPeak = midAbs
+
             frameSamples++
             samplesProcessed++
             if (frameSamples >= samplesPerFrame) flushFrame()
@@ -354,8 +415,10 @@ class BassAnalyzer(private val context: Context) {
         private fun flushFrame() {
             frames.add(framePeak.toFloat())
             bandFrames.add(bandPeak.toFloat())
+            midFrames.add(midPeak.toFloat())
             framePeak = 0.0
             bandPeak = 0.0
+            midPeak = 0.0
             frameSamples = 0
         }
 
@@ -364,6 +427,7 @@ class BassAnalyzer(private val context: Context) {
             return DecodedFrames(
                 low = frames.toFloatArray(),
                 band = bandFrames.toFloatArray(),
+                mid = midFrames.toFloatArray(),
             )
         }
     }

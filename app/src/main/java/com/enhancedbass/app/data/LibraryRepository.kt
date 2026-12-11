@@ -3,6 +3,7 @@ package com.enhancedbass.app.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Log
 import com.enhancedbass.app.R
@@ -12,6 +13,7 @@ import com.enhancedbass.app.haptics.HapticTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +37,7 @@ data class LibraryEntry(
     val track: Track,
     val status: AnalysisStatus,
     val progress: Float = 0f,
+    val failure: String? = null,
 )
 
 class LibraryRepository(
@@ -50,12 +53,26 @@ class LibraryRepository(
     private val _entries = MutableStateFlow(loadLibrary())
     val entries: StateFlow<List<LibraryEntry>> = _entries.asStateFlow()
 
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    private val analysisQueue = Channel<String>(Channel.UNLIMITED)
+
     init {
-        scope.launch {
-            _entries.value
-                .filter { it.status == AnalysisStatus.Pending }
-                .forEach { analyze(it.track) }
+        repeat(ANALYSIS_WORKERS) {
+            scope.launch {
+                for (id in analysisQueue) {
+                    val track = _entries.value
+                        .firstOrNull { it.track.id == id }
+                        ?.track
+                        ?: continue
+                    analyze(track)
+                }
+            }
         }
+        _entries.value
+            .filter { it.status == AnalysisStatus.Pending }
+            .forEach { analysisQueue.trySend(it.track.id) }
     }
 
     fun import(uri: Uri) {
@@ -76,6 +93,111 @@ class LibraryRepository(
             addedAt = System.currentTimeMillis(),
         )
         add(track)
+    }
+
+    /**
+     * Scans a picked folder (and every subfolder) for audio files, adds them to
+     * the library and queues the analysis. The tree grant survives restarts.
+     */
+    fun importFolder(treeUri: Uri) {
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Folder provider does not grant persistable access", t)
+        }
+        scope.launch(Dispatchers.IO) {
+            val found = try {
+                scanTree(treeUri)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Could not scan folder", t)
+                emptyList()
+            }
+            var added = 0
+            for (uri in found) {
+                if (addFromTree(uri)) added++
+            }
+            _message.value = when {
+                found.isEmpty() -> "No audio files found in that folder"
+                added == 0 -> "Those tracks are already in the library"
+                else -> "Added $added tracks — analysing in the background"
+            }
+        }
+    }
+
+    private fun addFromTree(uri: Uri): Boolean {
+        val value = uri.toString()
+        if (_entries.value.any { it.track.uri == value }) return false
+        add(
+            Track(
+                id = UUID.randomUUID().toString(),
+                uri = value,
+                title = displayName(uri),
+                addedAt = System.currentTimeMillis(),
+            ),
+        )
+        return true
+    }
+
+    private fun scanTree(treeUri: Uri): List<Uri> {
+        val root = DocumentsContract.getTreeDocumentId(treeUri)
+        val audio = LinkedHashSet<Uri>()
+        val folders = ArrayDeque<String>().apply { add(root) }
+        while (folders.isNotEmpty()) {
+            val parent = folders.removeLast()
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parent)
+            try {
+                context.contentResolver.query(
+                    children,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    ),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getString(0) ?: continue
+                        val name = cursor.getString(1) ?: ""
+                        val mime = cursor.getString(2) ?: ""
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            folders.add(id)
+                        } else if (mime.startsWith("audio/") || isAudioName(name)) {
+                            audio.add(DocumentsContract.buildDocumentUriUsingTree(treeUri, id))
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Could not read folder $parent", t)
+            }
+        }
+        return audio.toList()
+    }
+
+    private fun isAudioName(name: String): Boolean {
+        val extension = name.substringAfterLast('.', "").lowercase()
+        return extension in AUDIO_EXTENSIONS
+    }
+
+    fun clearMessage() {
+        _message.value = null
+    }
+
+    /** Drops every cached analysis and re-queues the library after a settings change. */
+    fun reanalyzeAll() {
+        val entries = _entries.value
+        if (entries.isEmpty()) return
+        entries.forEach { cache.delete(it.track.id) }
+        _entries.value = entries.map {
+            it.copy(status = AnalysisStatus.Pending, progress = 0f, failure = null)
+        }
+        persist()
+        _entries.value.forEach { analysisQueue.trySend(it.track.id) }
+        _message.value = "Re-analysing ${entries.size} tracks"
     }
 
     /**
@@ -186,24 +308,33 @@ class LibraryRepository(
     }
 
     private fun add(track: Track) {
+        if (_entries.value.any { it.track.uri == track.uri }) return
         _entries.value = _entries.value + LibraryEntry(track, AnalysisStatus.Pending)
         persist()
-        scope.launch { analyze(track) }
+        analysisQueue.trySend(track.id)
     }
 
     private suspend fun analyze(track: Track) {
-        update(track.id) { it.copy(status = AnalysisStatus.Analyzing, progress = 0f) }
+        if (_entries.value.none { it.track.id == track.id }) return
+        update(track.id) {
+            it.copy(status = AnalysisStatus.Analyzing, progress = 0f, failure = null)
+        }
         try {
             val hapticTrack: HapticTrack = analyzer.analyze(Uri.parse(track.uri)) { progress ->
                 update(track.id) { it.copy(progress = progress) }
             }
             cache.save(track.id, hapticTrack)
-            update(track.id) { it.copy(status = AnalysisStatus.Ready, progress = 1f) }
+            update(track.id) {
+                it.copy(status = AnalysisStatus.Ready, progress = 1f, failure = null)
+            }
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
             Log.w(TAG, "Analysis failed for ${track.title}", t)
-            update(track.id) { it.copy(status = AnalysisStatus.Failed, progress = 0f) }
+            val reason = t.message?.take(120)?.takeIf { it.isNotBlank() } ?: "Unsupported audio"
+            update(track.id) {
+                it.copy(status = AnalysisStatus.Failed, progress = 0f, failure = reason)
+            }
         }
     }
 
@@ -285,5 +416,14 @@ class LibraryRepository(
         const val TAG = "EnhancedBass"
         const val DEMO_TITLE = "Demo Bass Loop"
         const val HOTEI_TITLE = "IGARASHI KANTA - Hotei"
+        // Half the cores, capped at 3: batch decode gets faster without
+        // starving playback or baking the phone during a folder import.
+        val ANALYSIS_WORKERS =
+            (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 3)
+
+        val AUDIO_EXTENSIONS = setOf(
+            "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "wma",
+            "amr", "mid", "midi", "3gp", "mp4",
+        )
     }
 }

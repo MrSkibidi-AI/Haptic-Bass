@@ -296,7 +296,9 @@ waveform for the Edit timeline. Version 7 makes that waveform bass-band only
 and shortens the kick to two flat frames. Version 8 removes the one-frame kick
 lead; the measured vibrator start and build time now carry the playback offset.
 Version 9 replaces the low-band rise detector with 90-250 Hz spectral flux and
-the slow bass follower with a gated, faster-release follower.
+the slow bass follower with a gated, faster-release follower. Version 10 uses
+the tunable bass/kick bands, a 100 ms onset gap, the 160 ms double-hit guard,
+optional mid-band confirmation and kick bass-ducking.
 `HapticCache.has()` checks the
 header, so older caches are treated as missing and the track is re-analyzed on
 next launch. Manual taps and timeline projects live in separate JSON files, so

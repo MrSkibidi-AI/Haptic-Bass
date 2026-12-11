@@ -22,9 +22,12 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -58,6 +61,8 @@ fun PlayerScreen(
     tapRecording: Boolean,
     tapLeadMs: Int,
     onTogglePlayback: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
     onSeek: (Long) -> Unit,
     onHapticsEnabledChange: (Boolean) -> Unit,
     onOpenLibrary: () -> Unit,
@@ -151,15 +156,34 @@ fun PlayerScreen(
         }
 
         Spacer(Modifier.height(20.dp))
-        FilledIconButton(
-            onClick = onTogglePlayback,
-            modifier = Modifier.size(88.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            Icon(
-                if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = if (state.isPlaying) "Pause" else "Play",
-                modifier = Modifier.size(40.dp),
-            )
+            FilledTonalIconButton(
+                onClick = onPrevious,
+                modifier = Modifier.size(56.dp),
+                enabled = state.hasPrevious,
+            ) {
+                Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous track")
+            }
+            FilledIconButton(
+                onClick = onTogglePlayback,
+                modifier = Modifier.size(88.dp),
+            ) {
+                Icon(
+                    if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (state.isPlaying) "Pause" else "Play",
+                    modifier = Modifier.size(40.dp),
+                )
+            }
+            FilledTonalIconButton(
+                onClick = onNext,
+                modifier = Modifier.size(56.dp),
+                enabled = state.hasNext,
+            ) {
+                Icon(Icons.Filled.SkipNext, contentDescription = "Next track")
+            }
         }
 
         Spacer(Modifier.height(24.dp))
