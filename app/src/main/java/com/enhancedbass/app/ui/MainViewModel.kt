@@ -119,6 +119,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addHoteiDemo() = container.library.addHoteiDemo()
 
     fun startLive(resultCode: Int, data: Intent) {
+        // Two haptic sources would cancel each other on the single motor.
+        controller?.pause()
+        container.manualTaps.setRecording(false)
         container.live.setStatus(LiveStatus.Starting)
         LiveHapticsService.start(getApplication(), resultCode, data)
     }

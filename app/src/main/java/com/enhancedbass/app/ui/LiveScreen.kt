@@ -193,8 +193,8 @@ fun LiveScreen(
                 )
                 Text(
                     "Stop the in-app player before going live; two haptic sources would " +
-                        "fight over the motor. Kick length, decay and strengths follow " +
-                        "the Settings sliders live.",
+                        "fight over the motor. Starting live pauses it automatically. Kick " +
+                        "length, decay and strengths follow the Settings sliders live.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
