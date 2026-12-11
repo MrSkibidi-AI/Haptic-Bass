@@ -48,7 +48,9 @@ cap as offline. Live output is quantized to 1/32 amplitude and re-submitted as
 20 ms waveforms; this is a playback concern, not a change to the analysis
 curve. `LiveAnalyzerTest` covers fake onsets over a sustained bed, the
 first-frame baseline, steady-band rejection, bass attack/release and the kick
-tail shape.
+tail shape. `LiveAnalyzerWavTest` decodes the bundled 120 BPM demo into 10 ms
+band peaks through the same filters the service uses and finds every beat:
+32 onsets at 10, 500, 1000 ... 15500 ms.
 
 ## Din1c - CLUTCH (v5 dataset)
 

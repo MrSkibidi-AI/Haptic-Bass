@@ -13,7 +13,7 @@ live with playback capture — no download, no microphone.
 
 ## Status
 
-Working v1, tested on a OnePlus 12 (CPH2581, Android 17 / ColorOS 17):
+Working 0.2.0, tested on a OnePlus 12 (CPH2581, Android 17 / ColorOS 17):
 
 - Material 3 UI with Material You dynamic color.
 - Local audio import through the system document picker (SAF), no storage permission.

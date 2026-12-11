@@ -364,6 +364,8 @@ shape and sync trim.
 | Frame alignment | resync at 37.016 s produced a 174 ms zero segment ending on the 37.190 s kick |
 | Kick curve | Demo cache: 32 taps at exactly 500 ms; CLUTCH: 485 taps, 160 ms median, 60 ms fastest |
 | Auto detection v9 | Hotei re-analysis: 90 kick groups (v8: 46), 19 of 21 manual taps matched at the tapped lead (v8: 10); bass lane max 127, mean 46 (v8: 76 / 33) |
+| Live detector | `LiveAnalyzerWavTest`: bundled 120 BPM demo decoded through the live filters -> 32 onsets at 10, 500, 1000 ... 15500 ms, one per beat |
+| Live capture | Not yet physically tested; the phone was disconnected on 2026-12-11, so SoundCloud/YouTube capture still needs a device run |
 | Fast rolls | Synthetic 170 BPM 16ths (88 ms gap): 125/136 kicks, no extras |
 | Channel split | v3+ caches hold bass and kick separately; v9 bass max 127, kick max 240 on Hotei |
 | Manual taps | Recorder + JSON store + waveform merge implemented; physical tap test confirmed (21 taps on Hotei) |
@@ -378,7 +380,7 @@ shape and sync trim.
 | Kick timing | `+ Kick` with Snap off landed on the exact playhead (12207 ms); with Snap on, two adds 20.9 s apart shared the track's 1/16 phase (remainder 98 ms, 165 steps apart) |
 | JSON export | Final 49 KB file: 353 segments, 89 clips with ids, 21 taps, `kickLengthMs:40`, `kickDecayPercent:60`, full 11.2-100.6 s coverage; each kick is 20 ms + 10 ms + 10 ms decaying tail |
 | JSON import | Player-tab Import restored 89 clips + 21 taps from the 89-clip export (and a 40-clip file before that); format/version are validated and the device's own gains are kept |
-| Release build | R8-minified release APK (5.2 MB) signed with the debug key installed over the debug build; track, 89 clips and 21 taps survived; playback and MEDIA vibration ran |
+| Release build | R8-minified release APK (7.6 MB, v0.2.0) signed with the debug key; the earlier 5.2 MB build was installed over the debug build and kept track, 89 clips and 21 taps through playback and MEDIA vibration |
 | Battery saver | Not yet physically tested; Android mutes media haptics by design |
 
 ## 10. Known failure modes
