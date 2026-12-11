@@ -168,6 +168,4 @@ make them louder; only a longer or differently shaped pulse feels stronger.
 
 See [GRAPH.md](GRAPH.md) for the architecture, data flow, state machine, file
 format, and test results. See [ANALYSIS.md](ANALYSIS.md) for the kick-detection
-graphs and tuning notes. The 50 downloaded tracks were analyzed into
-[analysis/downloads/REPORT.md](analysis/downloads/REPORT.md) with one density
-plot per song.
+graphs and tuning notes.
