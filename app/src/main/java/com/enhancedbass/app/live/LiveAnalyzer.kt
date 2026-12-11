@@ -224,6 +224,6 @@ class LiveAnalyzer(
         const val BASS_ATTACK = 0.20f
         const val BASS_RELEASE = 0.05f
         const val BASS_GATE = 0.06f
-        const val BASS_LEVEL = 0.50f
+        const val BASS_LEVEL = 1.0f
     }
 }

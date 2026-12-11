@@ -219,12 +219,7 @@ object WaveformBuilder {
         return segments
     }
 
-    /** Matches the played waveform: silence, a small floor, then 8-step levels. */
-    private fun quantize(amplitude: Int): Int = when {
-        amplitude <= 0 -> 0
-        amplitude < 8 -> 8
-        else -> (amplitude / 8) * 8
-    }
+    private fun quantize(amplitude: Int): Int = quantizeAmplitude(amplitude)
 
     private fun append(segments: ArrayList<Segment>, amplitude: Int, durationMs: Long) {
         val last = segments.lastOrNull()
@@ -251,12 +246,7 @@ object WaveformBuilder {
         while (segments.size > MAX_SEGMENTS && step <= 64) {
             val next = ArrayList<Segment>(segments.size)
             for (segment in segments) {
-                val amplitude = if (segment.amplitude == 0) {
-                    0
-                } else {
-                    max(step, (segment.amplitude / step) * step)
-                }
-                append(next, amplitude, segment.durationMs)
+                append(next, (segment.amplitude / step) * step, segment.durationMs)
             }
             segments = next
             step *= 2

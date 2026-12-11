@@ -215,7 +215,8 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
         bottomBar = {
             if (!immersiveEditor) {
                 NavigationBar {
-                    Tab.entries.forEach { item ->
+                    // Live is parked under Settings > Experimental for now.
+                    Tab.entries.filter { it != Tab.Live }.forEach { item ->
                         NavigationBarItem(
                             selected = tab == item,
                             onClick = { tabName = item.name },
@@ -391,6 +392,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                     onReanalyze = viewModel::reanalyzeAll,
                     onCheckUpdates = viewModel::checkForUpdates,
                     onInstallUpdate = viewModel::installUpdate,
+                    onOpenLive = { tabName = Tab.Live.name },
                 )
             }
         }

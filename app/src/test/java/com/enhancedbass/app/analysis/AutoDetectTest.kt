@@ -77,7 +77,9 @@ class AutoDetectTest {
         val bass = ByteArray(60) { 200.toByte() }
         val onsets = BooleanArray(60).apply { this[20] = true }
         val ducked = AutoDetect.duckBassForKicks(bass, onsets, 10)
-        assertEquals(200, ducked[19].toInt() and 0xFF)
+        // The quiet run starts 2 frames early so the kick rises out of it.
+        assertEquals(200, ducked[17].toInt() and 0xFF)
+        assertTrue((ducked[18].toInt() and 0xFF) < 100)
         assertTrue((ducked[20].toInt() and 0xFF) < 100)
         assertTrue((ducked[34].toInt() and 0xFF) > (ducked[20].toInt() and 0xFF))
     }
@@ -89,7 +91,8 @@ class AutoDetectTest {
         val bass = AutoDetect.bassLane(low)
         assertEquals(0, bass[0].toInt())
         assertEquals(0, bass[50].toInt())
-        assertTrue((bass[150].toInt() and 0xFF) > 0)
+        // Analysed bass reaches full scale, same as a 100% manual clip.
+        assertTrue((bass[150].toInt() and 0xFF) >= 240)
         assertEquals(0, bass[299].toInt())
     }
 

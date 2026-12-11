@@ -205,7 +205,6 @@ class BassAnalyzer(
     ): HapticTrack {
         if (frames.isEmpty()) error("No audio decoded")
 
-        val normalized = AutoDetect.normalize(frames)
         val onsets = AutoDetect.kickOnsets(
             bandFrames,
             mid = midFrames,
@@ -222,7 +221,9 @@ class BassAnalyzer(
 
         for (i in frames.indices) {
             if (onsets[i]) {
-                tap = (0.55f + 0.45f * normalized[i]).coerceAtMost(1f)
+                // Full scale, like a manual clip: a quieter analysed kick used
+                // to sit under the bass and stop punching.
+                tap = 1f
                 tapHold = TAP_HOLD_FRAMES
             } else if (tapHold > 0) {
                 tapHold--

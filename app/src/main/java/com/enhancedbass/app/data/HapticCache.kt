@@ -85,7 +85,7 @@ class HapticCache(context: Context) {
     private companion object {
         const val MAGIC = 0x45424831
 
-        /** 10: tunable bands, double-hit guard and kick-ducked bass. */
-        const val VERSION = 10
+        /** 13: full-strength analysed kicks, plus the earlier band/duck fixes. */
+        const val VERSION = 13
     }
 }

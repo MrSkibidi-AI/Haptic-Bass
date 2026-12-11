@@ -66,6 +66,7 @@ fun SettingsScreen(
     onReanalyze: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit,
+    onOpenLive: () -> Unit,
 ) {
     var section by rememberSaveable { mutableIntStateOf(0) }
     val context = LocalContext.current
@@ -130,6 +131,7 @@ fun SettingsScreen(
                 onReanalyze = onReanalyze,
                 onCheckUpdates = onCheckUpdates,
                 onInstallUpdate = onInstallUpdate,
+                onOpenLive = onOpenLive,
             )
         }
     }
@@ -390,7 +392,20 @@ private fun ColumnScope.ExperimentalSettings(
     onReanalyze: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit,
+    onOpenLive: () -> Unit,
 ) {
+    SettingsSection("Live mode") {
+        Text(
+            "Paused for now. Live haptics for other apps stay here until they are " +
+                "ready for the main tabs.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(onClick = onOpenLive, modifier = Modifier.fillMaxWidth()) {
+            Text("Open live mode")
+        }
+    }
+
     SettingsSection("Drum analysis") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -469,9 +484,9 @@ private fun ColumnScope.ExperimentalSettings(
         }
 
         Text(
-            "The source repository is private today, so the anonymous GitHub update " +
-                "check needs a public release feed. The app reports that instead of " +
-                "silently failing.",
+            "Downloads the APK and opens the system package installer. After it " +
+                "finishes, tap Open to return to Haptic Bass; your library, clips and " +
+                "settings stay in place.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

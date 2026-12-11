@@ -72,10 +72,11 @@ sequenceDiagram
     A->>A: decode -> mono -> 120 Hz low-pass x2 + 90-250 Hz band
     A->>A: 10 ms peak frames for both bands
     A->>A: p99 normalize each band -> band flux (positive diff)
-    A->>A: kick onsets: flux >= 0.20, local max +/-2 frames, 60 ms gap
-    A->>A: bass = gated follower (attack 0.20 / release 0.05) * 0.50
-    A->>A: kick tap = 0.55 + 0.45 * low peak, two flat frames
-    A->>C: save id.hpt (format v9)
+    A->>A: kick onsets: flux >= 0.20, local max +/-2 frames, 100 ms gap
+    A->>A: bass = gated follower (attack 0.20 / release 0.05) * 1.0
+    A->>A: bass ducks 20 ms before / 40 ms hold / 140 ms recover
+    A->>A: kick tap = full strength, two flat frames
+    A->>C: save id.hpt (format v13)
     R->>UI: status Analyzing(progress) -> Ready
     Note over A: Playback adds no DSP.<br/>Analysis happens once per track.
 ```
@@ -145,11 +146,12 @@ audio samples
   -> 99th percentile normalize each band independently
   -> kick score = positive difference of the 90-250 Hz band
   -> kick onsets: local max over 5 frames (radius 2),
-       score > 0.20, 60 ms refractory (handles 16th-note rolls)
+       score > 0.20, 100 ms refractory (handles 16th-note rolls)
   -> bass follower: attack 0.20, release 0.05 per frame, gate 0.06
+  -> duck bass 20 ms before each onset, hold 40 ms, recover over 140 ms
   -> two channels per frame:
-       bass  = 0.50 * (follower - gate) / (1 - gate), clamped 0..1
-       kick  = 0.55 + 0.45 * low peak at an onset, two full frames
+       bass  = 1.0 * (follower - gate) / (1 - gate), clamped 0..1
+       kick  = 1.0 at an onset, two full frames
   -> byte per channel (0..255, silence < ~4.5%)
 
 at playback
@@ -360,6 +362,9 @@ shape and sync trim.
 | Check | Result |
 |---|---|
 | Device | OnePlus 12 (CPH2581), Android 17 / ColorOS 17, API 37 |
+| Xiaomi 12 | 2201123G, Android 15 / HyperOS 3, API 35; `AMPLITUDE_CONTROL` LRA; 1% bass 0-0.008, 100% reaches 0.9725; user confirmed a huge range and punching kicks |
+| v0.3.1 kick scale | No Wind cache v13: 19,898 frames, 440 kick frames all 255; bass max 245; kick peak 0.999 on OnePlus, 0.9725 on Xiaomi |
+| v0.3.1 phones | Xiaomi 12 and OnePlus 12 both passed: full-scale kicks punch over 99-100% bass, and 1% vs 100% bass still spans a huge range |
 | Vibrators | 1 device, `hasAmplitudeControl = true` |
 | Capability | `AMPLITUDE_CONTROL`, LRA path selected |
 | Demo effect | 16.02 s, 436 segments, accepted and played, `usage: MEDIA` |
@@ -392,6 +397,7 @@ shape and sync trim.
 | JSON export | Final 49 KB file: 353 segments, 89 clips with ids, 21 taps, `kickLengthMs:40`, `kickDecayPercent:60`, full 11.2-100.6 s coverage; each kick is 20 ms + 10 ms + 10 ms decaying tail |
 | JSON import | Player-tab Import restored 89 clips + 21 taps from the 89-clip export (and a 40-clip file before that); format/version are validated and the device's own gains are kept |
 | Release build | R8-minified release APK (7.6 MB, v0.2.0) signed with the debug key; the earlier 5.2 MB build was installed over the debug build and kept track, 89 clips and 21 taps through playback and MEDIA vibration |
+| 0.3.1 release | versionCode 5, 7,711,490 bytes, debug-key signed; installed over 0.3.0 on the OnePlus and over the debug build on the Xiaomi without losing library or clips |
 | Battery saver | Not yet physically tested; Android mutes media haptics by design |
 
 ## 10. Known failure modes

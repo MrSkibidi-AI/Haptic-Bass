@@ -11,7 +11,7 @@ class SettingsRepository(context: Context) {
     private val _enabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, true))
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
-    private val _bassGain = MutableStateFlow(prefs.getFloat(KEY_BASS_GAIN, 0.35f).coerceIn(0f, 1f))
+    private val _bassGain = MutableStateFlow(prefs.getFloat(KEY_BASS_GAIN, 0.25f).coerceIn(0f, 1f))
     val bassGain: StateFlow<Float> = _bassGain.asStateFlow()
 
     private val _kickGain = MutableStateFlow(prefs.getFloat(KEY_KICK_GAIN, 1f).coerceIn(0f, 1f))

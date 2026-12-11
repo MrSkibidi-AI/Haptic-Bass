@@ -29,6 +29,7 @@ import com.enhancedbass.app.MainActivity
 import com.enhancedbass.app.R
 import com.enhancedbass.app.analysis.Biquad
 import com.enhancedbass.app.haptics.HapticDevice
+import com.enhancedbass.app.haptics.quantizeAmplitude
 import com.enhancedbass.app.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -276,7 +277,7 @@ class LiveHapticsService : Service() {
                     if (blockFrames < 2) continue
                     blockFrames = 0
                     emitBlock(blockAmp)
-                    if (blockAmp > 8) audibleAt = SystemClock.elapsedRealtime()
+                    if (blockAmp > 0) audibleAt = SystemClock.elapsedRealtime()
                     blockAmp = 0
 
                     val now = SystemClock.elapsedRealtime()
@@ -394,11 +395,7 @@ class LiveHapticsService : Service() {
         }
     }
 
-    private fun quantize(amplitude: Int): Int = when {
-        amplitude <= 0 -> 0
-        amplitude < 8 -> 8
-        else -> (amplitude / 8) * 8
-    }
+    private fun quantize(amplitude: Int): Int = quantizeAmplitude(amplitude)
 
     private fun stopLive() {
         if (stopping) return

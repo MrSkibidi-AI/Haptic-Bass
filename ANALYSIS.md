@@ -20,10 +20,11 @@ matched 19 of the 21 taps after the ~40-60 ms human tap lead. Across the whole
 track it found 90 kick groups (v8: 46).
 
 The bass lane also changed: a gated follower (attack 0.20, release 0.05, gate
-0.06, 0.50 cap) instead of `min(0.30 * follower, 0.30)`. On Hotei the lane now
-ranges 0-127 with mean 46; the old lane capped at 76 with mean 33 and changed
-too slowly to follow the bassline. The default **Bass strength** is 0.35, so
-the effective bed stays subtle; raise the slider if you want more.
+0.06). On Hotei the v9 lane ranged 0-127 with mean 46; the old lane capped at
+76 with mean 33 and changed too slowly to follow the bassline. v13 raised the
+cap to full scale (1.0), matching a 100% manual clip, and set the default
+**Bass strength** to 0.25; the 0.50 cap and 0.35 default above are the v9
+baseline.
 
 Density on the four test tracks (v8 -> v9): Hotei 26 -> 48 taps/min,
 Skamieniali 275 -> 141, Scream & Shout 163 -> 111, Lonely Together 84 -> 81.
@@ -43,7 +44,7 @@ onset 10 ms later. It also has to survive pauses and track changes:
   louder track lifts the scale, the attack that lifted it is still scored
   against the pre-jump values.
 
-The bass follower uses the same attack 0.20 / release 0.05 / gate 0.06 / 0.50
+The bass follower uses the same attack 0.20 / release 0.05 / gate 0.06 / 1.0
 cap as offline. Live output is quantized to 1/32 amplitude and re-submitted as
 20 ms waveforms; this is a playback concern, not a change to the analysis
 curve. `LiveAnalyzerTest` covers fake onsets over a sustained bed, the
@@ -138,14 +139,14 @@ in Settings; try those before touching analysis constants.
 
 If a genre feels busy or weak, adjust these in `AutoDetect`:
 
-- `BASS_LEVEL = 0.50` - maximum bass lane value.
+- `BASS_LEVEL = 1.0` - maximum bass lane value (full scale, same as a manual clip).
 - `BASS_GATE = 0.06` - quiet-passage gate.
 - `BASS_ATTACK = 0.20`, `BASS_RELEASE = 0.05` - follower speed.
 - `ONSET_FLOOR = 0.20` - minimum kick-band flux.
-- `ONSET_GAP_FRAMES = 6` - 60 ms minimum between taps.
+- `ONSET_GAP_FRAMES = 10` - 100 ms minimum between taps.
 - `ONSET_RADIUS = 2` - local-maximum window (±20 ms).
-- `0.55 + 0.45 * low peak` in `BassAnalyzer` - tap strength range.
-- `TAP_HOLD_FRAMES = 1` - two 10 ms frames at full level, no decay in the cache.
+- `TAP_HOLD_FRAMES = 1` - two 10 ms frames at full 1.0 in `BassAnalyzer`.
+- `DUCK_LEAD_MS = 20`, `DUCK_HOLD_MS = 40`, `DUCK_MS = 140`, `DUCK_LEVEL = 0.15` - duck the bass before each kick, hold it quiet through the attack, then recover.
 
 Playback-only shaping lives in `KickShaper`: `MAX_LENGTH_MS = 80`, tail steps
 every 10 ms, decay 0-100%, and overlapping tails are skipped. The VIBE strip

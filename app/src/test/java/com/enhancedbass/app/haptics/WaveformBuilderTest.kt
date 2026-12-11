@@ -52,6 +52,34 @@ class WaveformBuilderTest {
     }
 
     @Test
+    fun tinyBassGainStaysQuietInsteadOfJumpingToTheFloor() {
+        val count = 10
+        val bass = ByteArray(count) { 100.toByte() }
+        val kick = ByteArray(count)
+        val segments = WaveformBuilder.buildSegments(
+            track = HapticTrack(10, bass, kick, count * 10L),
+            fromMs = 0,
+            bassGain = 0.01f,
+            kickGain = 0f,
+            hasAmplitudeControl = true,
+        )!!
+        // 1% of 100 is 1, not the old 8-amplitude floor.
+        assertEquals(1, segments.first().amplitude)
+        assertEquals(1, WaveformBuilder.envelope(
+            HapticTrack(10, bass, kick, count * 10L),
+            bassGain = 0.01f,
+            kickGain = 0f,
+        ).amplitudes[0].toInt() and 0xFF)
+    }
+
+    @Test
+    fun fullGainKeepsTheTopOfTheRange() {
+        assertEquals(120, quantizeAmplitude(127))
+        assertEquals(248, quantizeAmplitude(255))
+        assertEquals(7, quantizeAmplitude(7))
+    }
+
+    @Test
     fun envelopeUsesTheSameKickShapeAsPlayback() {
         val envelope = WaveformBuilder.envelope(
             track = track(),

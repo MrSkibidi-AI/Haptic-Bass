@@ -28,10 +28,13 @@ object AutoDetect {
     private const val BASS_ATTACK = 0.20f
     private const val BASS_RELEASE = 0.05f
     private const val BASS_GATE = 0.06f
-    private const val BASS_LEVEL = 0.50f
+    /** Full scale, so analysed bass hits as hard as a 100% manual clip. */
+    private const val BASS_LEVEL = 1.0f
 
     private const val DUCK_MS = 140
-    private const val DUCK_LEVEL = 0.25f
+    private const val DUCK_LEAD_MS = 20
+    private const val DUCK_HOLD_MS = 40
+    private const val DUCK_LEVEL = 0.15f
 
     /**
      * True at each detected kick attack frame.
@@ -94,8 +97,8 @@ object AutoDetect {
     }
 
     /**
-     * Pulls the sustain down around each kick so a repeating kick is felt as a
-     * kick instead of a constant bass rumble. The level recovers over 140 ms.
+     * Pulls the sustain down before and during each kick so the tap starts
+     * from a quiet motor, then lets the bass swell back over 140 ms.
      */
     fun duckBassForKicks(
         bass: ByteArray,
@@ -103,14 +106,20 @@ object AutoDetect {
         frameMs: Int,
     ): ByteArray {
         if (frameMs <= 0 || bass.isEmpty()) return bass
-        val frames = (DUCK_MS / frameMs).coerceAtLeast(1)
+        val lead = (DUCK_LEAD_MS / frameMs).coerceAtLeast(1)
+        val hold = (DUCK_HOLD_MS / frameMs).coerceAtLeast(1)
+        val recover = (DUCK_MS / frameMs).coerceAtLeast(1)
         val out = bass.copyOf()
         for (i in onsets.indices) {
             if (!onsets[i]) continue
-            val end = minOf(i + frames, out.size)
-            for (j in i until end) {
-                val factor = DUCK_LEVEL +
-                    (1f - DUCK_LEVEL) * ((j - i).toFloat() / frames)
+            val start = (i - lead).coerceAtLeast(0)
+            val end = minOf(i + hold + recover, out.size)
+            for (j in start until end) {
+                val factor = if (j < i + hold) {
+                    DUCK_LEVEL
+                } else {
+                    DUCK_LEVEL + (1f - DUCK_LEVEL) * ((j - i - hold).toFloat() / recover)
+                }
                 val value = (out[j].toInt() and 0xFF) * factor
                 out[j] = value.roundToInt().coerceIn(0, 255).toByte()
             }
