@@ -23,6 +23,8 @@ hears the speaker for apps like SoundCloud that block capture. No download.
 - Live mode is paused under Settings > Experimental until it is ready to return
   to the main tabs.
 - Default bass strength is 25%; default kick strength stays at 100%.
+- In-app updates open the system package installer directly; after installing,
+  tap Open to return with your library, clips and settings intact.
 
 ## Status
 
