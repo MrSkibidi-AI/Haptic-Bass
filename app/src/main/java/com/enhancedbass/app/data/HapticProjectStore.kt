@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.abs
 
 /**
  * Timeline projects keyed by track id, stored apart from the analyzed cache so
@@ -47,6 +48,21 @@ class HapticProjectStore(context: Context) {
 
     /** Restores an imported timeline in one step. */
     fun replace(trackId: String, project: TrackProject) = edit(trackId) { project }
+
+    /**
+     * Turns the analysed kick lane into normal editable clips and silences the
+     * auto lane so deleting a clip actually removes that hit. Clips that
+     * already sit within 60 ms of a detected hit are kept as-is.
+     */
+    fun materializeAutoKicks(trackId: String, kicks: List<HapticClip>) = edit(trackId) { project ->
+        val existing = project.clips
+            .filter { it.lane == HapticLane.KICK }
+            .map { it.startMs }
+        val fresh = kicks.filter { kick ->
+            existing.none { abs(it - kick.startMs) < 60 }
+        }
+        project.copy(clips = project.clips + fresh, autoKick = false)
+    }
 
     private fun edit(trackId: String, transform: (TrackProject) -> TrackProject) {
         val current = projectFor(trackId)

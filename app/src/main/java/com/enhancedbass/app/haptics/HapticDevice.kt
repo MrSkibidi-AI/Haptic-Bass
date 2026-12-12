@@ -8,6 +8,9 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 
 class HapticDevice(context: Context) {
     private val manager = context.getSystemService(VibratorManager::class.java)
@@ -17,6 +20,11 @@ class HapticDevice(context: Context) {
     val hasVibrator: Boolean = vibrator?.hasVibrator() == true
     val hasAmplitudeControl: Boolean = vibrator?.hasAmplitudeControl() == true
     val vibratorIds: IntArray = manager?.vibratorIds ?: intArrayOf()
+
+    private val _interactions = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    /** Every in-app touch: a system touch tick can cancel the media waveform. */
+    val interactions: SharedFlow<Unit> = _interactions.asSharedFlow()
 
     init {
         Log.i(
@@ -47,6 +55,10 @@ class HapticDevice(context: Context) {
             vibrator?.cancel()
         } catch (_: Throwable) {
         }
+    }
+
+    fun notifyInteraction() {
+        _interactions.tryEmit(Unit)
     }
 
     fun testPulse() {

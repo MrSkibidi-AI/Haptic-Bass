@@ -356,6 +356,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         controller?.currentMediaItem?.mediaId?.let { container.projects.setAutoBass(it, enabled) }
     }
 
+    /** Turns every analysed kick into a clip the editor can move or delete. */
+    fun makeAutoKicksEditable() {
+        val mediaId = controller?.currentMediaItem?.mediaId ?: return
+        viewModelScope.launch {
+            val clips = withContext(Dispatchers.IO) {
+                val track = container.cache.load(mediaId) ?: return@withContext null
+                val out = ArrayList<HapticClip>()
+                var previous = 0
+                for (i in track.kick.indices) {
+                    val value = track.kick[i].toInt() and 0xFF
+                    if (value > 0 && previous == 0) {
+                        out.add(
+                            HapticClip(
+                                id = UUID.randomUUID().toString(),
+                                lane = HapticLane.KICK,
+                                startMs = i.toLong() * track.frameMs,
+                                durationMs = KICK_HIT_MS,
+                                intensity = 1f,
+                            ),
+                        )
+                    }
+                    previous = value
+                }
+                out
+            } ?: return@launch
+            if (clips.isNotEmpty()) container.projects.materializeAutoKicks(mediaId, clips)
+        }
+    }
+
     fun setSpeed(value: Float) {
         controller?.setPlaybackSpeed(value.coerceIn(0.25f, 1f))
         updateSnapshot()

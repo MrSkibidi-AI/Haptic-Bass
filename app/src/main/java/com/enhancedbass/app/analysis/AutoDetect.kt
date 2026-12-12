@@ -1,35 +1,51 @@
 package com.enhancedbass.app.analysis
 
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Turns the decoded low/kick-band peaks into haptic lanes.
+ * Turns the decoded band peaks into haptic lanes.
  *
- * Kicks are found by positive spectral flux in the 90-250 Hz band instead of
- * by the low-band level: a kick attacks through that band, so it still stands
- * out while a sustained bass note is playing. Bass follows the low-band level
- * with a gate and a fast release so the rumble has dynamics instead of being a
- * near-constant drone.
+ * Kicks are short broadband attacks: the 90-250 Hz body jumps and then falls
+ * away, and the 1.5-6 kHz click confirms real drums. A sustained 808 slide or
+ * a palm-muted guitar raises the low band without that attack-and-decay shape,
+ * so it stays bass instead of becoming a random kick. Bass follows RMS level
+ * with a slow attack and a long release, giving the rumble the song's own
+ * dynamics and fades instead of a near-constant drone.
  */
 object AutoDetect {
     private const val PERCENTILE = 0.99f
-    private const val ONSET_FLOOR = 0.20f
-    private const val ONSET_GAP_FRAMES = 10
+    private const val ONSET_FLOOR = 0.14f
+    private const val ONSET_GAP_FRAMES = 12
     private const val ONSET_RADIUS = 2
 
     /** A weaker repeat this soon after a hit is the same kick's body, not a new kick. */
     private const val DOUBLE_GAP_FRAMES = 16
     private const val DOUBLE_RATIO = 1.35f
 
-    /** Experimental drum check: a mid-band attack confirms the kick. */
-    private const val MID_ONSET_FLOOR = 0.12f
-    private const val MID_STRONG_LEVEL = 0.88f
+    /** A kick jumps clear of the previous 40 ms; a slide swells gradually. */
+    private const val ATTACK_LOOKBACK = 4
+    private const val ATTACK_RATIO = 1.20f
+    private const val MIN_BAND_LEVEL = 0.16f
+    private const val PROMINENCE = 1.7f
+    private const val LOCAL_RADIUS = 8
 
-    private const val BASS_ATTACK = 0.20f
-    private const val BASS_RELEASE = 0.05f
-    private const val BASS_GATE = 0.06f
+    /** Attack confirmation from the mid/high bands. */
+    private const val MID_ONSET_FLOOR = 0.10f
+    private const val HIGH_ONSET_FLOOR = 0.06f
+    private const val MID_STRONG_LEVEL = 0.88f
+    private const val STRONG_LEVEL = 0.80f
+
+    private const val BASS_ATTACK = 0.10f
+    private const val BASS_RELEASE = 0.035f
+    private const val BASS_GATE = 0.05f
+    private const val BASS_CURVE = 1.35f
     /** Full scale, so analysed bass hits as hard as a 100% manual clip. */
     private const val BASS_LEVEL = 1.0f
+    private const val BASS_FADE_IN_MS = 120
+    private const val BASS_FADE_OUT_MS = 400
 
     private const val DUCK_MS = 140
     private const val DUCK_LEAD_MS = 20
@@ -39,14 +55,16 @@ object AutoDetect {
     /**
      * True at each detected kick attack frame.
      *
-     * [mid] is optional; when [confirmWithMid] is set a kick needs a mid-band
-     * attack too, unless the low kick band is already dominant. That rejects
-     * bass slides and low room noise without losing a clean 808-style kick.
+     * [mid] and [high] are optional band envelopes. A high-band click confirms
+     * a kick even when its body sustains; without the high band the attack
+     * must jump clearly and then decay. [confirmWithMid] keeps the older
+     * optional drum check for callers that do not decode the high band.
      */
     fun kickOnsets(
         band: FloatArray,
         mid: FloatArray? = null,
         confirmWithMid: Boolean = false,
+        high: FloatArray? = null,
     ): BooleanArray {
         val count = band.size
         val onsets = BooleanArray(count)
@@ -54,8 +72,13 @@ object AutoDetect {
 
         val bandNorm = normalize(band, count)
         val flux = fluxOf(bandNorm, count)
-        val midFlux = if (confirmWithMid && mid != null && mid.size >= count) {
+        val midFlux = if (mid != null && mid.size >= count) {
             fluxOf(normalize(mid, count), count)
+        } else {
+            null
+        }
+        val highFlux = if (high != null && high.size >= count) {
+            fluxOf(normalize(high, count), count)
         } else {
             null
         }
@@ -63,7 +86,8 @@ object AutoDetect {
         var last = -ONSET_GAP_FRAMES
         for (i in ONSET_RADIUS until count - ONSET_RADIUS) {
             val value = flux[i]
-            if (value < ONSET_FLOOR) continue
+            val localFloor = max(ONSET_FLOOR, localFlux(flux, i) * PROMINENCE)
+            if (value < localFloor) continue
             var isPeak = true
             for (j in i - ONSET_RADIUS..i + ONSET_RADIUS) {
                 if (j != i && flux[j] > value) {
@@ -72,10 +96,26 @@ object AutoDetect {
                 }
             }
             if (!isPeak) continue
-            if (midFlux != null && !hasMidAttack(midFlux, i, bandNorm[i])) continue
+            if (bandNorm[i] < MIN_BAND_LEVEL) continue
+
+            val previousWindow = (i - ATTACK_LOOKBACK).coerceAtLeast(0) until i
+            var before = 0f
+            for (j in previousWindow) before = max(before, bandNorm[j])
+            val sharp = before <= 0.01f || bandNorm[i] >= before * ATTACK_RATIO
+            val decaying = hasDecayed(bandNorm, i)
+            val clicked = hasAttack(highFlux, i, HIGH_ONSET_FLOOR)
+            val midHit = hasAttack(midFlux, i, MID_ONSET_FLOOR)
+
+            if (confirmWithMid && !midHit && bandNorm[i] < MID_STRONG_LEVEL) continue
+            val confirmed = if (highFlux != null) {
+                clicked || (sharp && decaying) || (confirmWithMid && sharp && midHit)
+            } else {
+                (sharp && (decaying || midHit)) || bandNorm[i] >= STRONG_LEVEL
+            }
+            if (!confirmed) continue
 
             if (i - last < ONSET_GAP_FRAMES) {
-                // Two attacks inside one 100 ms window: keep the stronger one.
+                // Two attacks inside one 120 ms window: keep the stronger one.
                 if (last >= 0 && value > flux[last]) {
                     onsets[last] = false
                     onsets[i] = true
@@ -132,30 +172,67 @@ object AutoDetect {
             if (i == 0) 0f else (normalized[i] - normalized[i - 1]).coerceAtLeast(0f)
         }
 
-    private fun hasMidAttack(midFlux: FloatArray, index: Int, bandLevel: Float): Boolean {
-        if (bandLevel >= MID_STRONG_LEVEL) return true
+    /** Mean flux just outside the candidate peak, so dense mixes raise the bar. */
+    private fun localFlux(flux: FloatArray, index: Int): Float {
+        var sum = 0f
+        var n = 0
+        for (j in (index - LOCAL_RADIUS).coerceAtLeast(0)..(index + LOCAL_RADIUS).coerceAtMost(flux.lastIndex)) {
+            if (j in (index - ONSET_RADIUS)..(index + ONSET_RADIUS)) continue
+            sum += flux[j]
+            n++
+        }
+        return if (n == 0) 0f else sum / n
+    }
+
+    private fun hasAttack(flux: FloatArray?, index: Int, floor: Float): Boolean {
+        if (flux == null) return false
         val from = (index - 1).coerceAtLeast(0)
-        val to = (index + 1).coerceAtMost(midFlux.lastIndex)
+        val to = (index + 1).coerceAtMost(flux.lastIndex)
         for (j in from..to) {
-            if (midFlux[j] >= MID_ONSET_FLOOR) return true
+            if (flux[j] >= floor) return true
         }
         return false
     }
 
-    /** Sustained bass level, 0..[BASS_LEVEL], with a soft gate and fast decay. */
+    /** A kick body falls away within ~120 ms; a held bass note does not. */
+    private fun hasDecayed(level: FloatArray, index: Int): Boolean {
+        val from = (index + 3).coerceAtMost(level.lastIndex)
+        val to = (index + 12).coerceAtMost(level.lastIndex)
+        if (from > to) return true
+        var later = Float.MAX_VALUE
+        for (j in from..to) later = min(later, level[j])
+        return later <= level[index] * 0.92f
+    }
+
+    /**
+     * Sustained bass level, 0..[BASS_LEVEL]. RMS frames are normalised by the
+     * song peak, shaped for contrast, then eased in and out so level changes
+     * feel like fades instead of steps.
+     */
     fun bassLane(low: FloatArray): ByteArray {
         val normalized = normalize(low, low.size)
         val out = ByteArray(normalized.size)
         var follower = 0f
+        val fadeIn = (BASS_FADE_IN_MS / FRAME_MS).coerceAtLeast(1)
+        val fadeOut = (BASS_FADE_OUT_MS / FRAME_MS).coerceAtLeast(1)
+        val last = normalized.lastIndex
         for (i in normalized.indices) {
-            val value = normalized[i]
-            follower += (value - follower) *
-                if (value > follower) BASS_ATTACK else BASS_RELEASE
-            val gated = ((follower - BASS_GATE) / (1f - BASS_GATE)).coerceIn(0f, 1f)
-            out[i] = toByte(gated * BASS_LEVEL)
+            val gated = ((normalized[i] - BASS_GATE) / (1f - BASS_GATE)).coerceIn(0f, 1f)
+            val target = gated.pow(BASS_CURVE)
+            follower += (target - follower) *
+                if (target > follower) BASS_ATTACK else BASS_RELEASE
+            val edge = min(
+                smoothstep((i.toFloat() / fadeIn).coerceIn(0f, 1f)),
+                smoothstep(((last - i).toFloat() / fadeOut).coerceIn(0f, 1f)),
+            )
+            out[i] = toByte(follower * BASS_LEVEL * edge)
         }
         return out
     }
+
+    private fun smoothstep(t: Float): Float = t * t * (3f - 2f * t)
+
+    private const val FRAME_MS = 10
 
     /** Per-value normalisation against the 99th percentile, clamped to 0..1. */
     fun normalize(values: FloatArray, count: Int = values.size): FloatArray {

@@ -2,8 +2,9 @@
 
 Reference analysis used to tune the haptic curve before changing the Android
 analyzer. The Python prototype mirrors `BassAnalyzer`: mono downmix, two 120 Hz
-biquads, 10 ms peak frames, p99 normalize, then `AutoDetect` (band-flux kick
-onsets + gated bass follower).
+biquads, 10 ms RMS frames for the bass band (peak frames for the kick/mid/high
+bands), p99 normalize, then `AutoDetect` (band-flux kick onsets + gated bass
+follower).
 
 ## Band-flux retune (v9)
 
@@ -30,6 +31,33 @@ Density on the four test tracks (v8 -> v9): Hotei 26 -> 48 taps/min,
 Skamieniali 275 -> 141, Scream & Shout 163 -> 111, Lonely Together 84 -> 81.
 The old detector double-counted dense sections; the new one lands near one tap
 per audible kick.
+
+## Attack/decay retune (v14)
+
+v13 still turned held 808 slides, palm-muted guitar swells and dense synth
+stabs into taps: the 90-250 Hz band rises for all of them. v14 requires the
+shape of a drum instead of only a band rise:
+
+- candidates must clear both the 0.14 flux floor and 1.7x the mean flux just
+  outside the ±2-frame peak window, so dense mixes raise the bar;
+- the 90-250 Hz level must be at least 0.16 and jump 1.2x over the previous
+  40 ms (a slide or swell is slower);
+- one of three confirmations is required: a 1.5-6 kHz click attack (floor
+  0.06), a sharp attack that falls to <= 92% of the peak within 30-120 ms, or
+  the optional 450-1600 Hz drum-aware check. A held note has no decay and no
+  click, so it stays in the bass lane only. Lone hi-hats never reach the kick
+  band level.
+
+The bass lane now uses RMS instead of peak, a 1.35 contrast curve, attack 0.10
+/ release 0.035 (the old attack 0.20 / release 0.05 was faster and flatter),
+and 120 ms fade-in / 400 ms fade-out. A quiet section now visibly drops instead
+of holding the previous level.
+
+Measured with v14 caches on the Xiaomi library (10 ms frames): Hotei 131 kicks
+/ 105.2 s (1.25/s), $KULLz 302 / 129.5 s (2.33/s), Kinneret 234 / 199.0 s
+(1.18/s). `AutoDetectTest` covers held-bass rejection, click confirmation,
+hardstyle beats every 400 ms, hi-hat-only rejection and loud/quiet bass
+sections.
 
 ## Live (other-app) analysis
 
@@ -140,11 +168,17 @@ in Settings; try those before touching analysis constants.
 If a genre feels busy or weak, adjust these in `AutoDetect`:
 
 - `BASS_LEVEL = 1.0` - maximum bass lane value (full scale, same as a manual clip).
-- `BASS_GATE = 0.06` - quiet-passage gate.
-- `BASS_ATTACK = 0.20`, `BASS_RELEASE = 0.05` - follower speed.
-- `ONSET_FLOOR = 0.20` - minimum kick-band flux.
-- `ONSET_GAP_FRAMES = 10` - 100 ms minimum between taps.
+- `BASS_GATE = 0.05` - quiet-passage gate.
+- `BASS_ATTACK = 0.10`, `BASS_RELEASE = 0.035`, `BASS_CURVE = 1.35` - follower
+  speed and contrast.
+- `BASS_FADE_IN_MS = 120`, `BASS_FADE_OUT_MS = 400` - track-edge fades.
+- `ONSET_FLOOR = 0.14` - minimum kick-band flux.
+- `ONSET_GAP_FRAMES = 12` - 120 ms minimum between taps.
 - `ONSET_RADIUS = 2` - local-maximum window (±20 ms).
+- `PROMINENCE = 1.7`, `LOCAL_RADIUS = 8` - the local flux floor.
+- `ATTACK_RATIO = 1.20`, `ATTACK_LOOKBACK = 4`, `MIN_BAND_LEVEL = 0.16` -
+  sharpness and level gates.
+- `HIGH_ONSET_FLOOR = 0.06` - 1.5-6 kHz click confirmation.
 - `TAP_HOLD_FRAMES = 1` - two 10 ms frames at full 1.0 in `BassAnalyzer`.
 - `DUCK_LEAD_MS = 20`, `DUCK_HOLD_MS = 40`, `DUCK_MS = 140`, `DUCK_LEVEL = 0.15` - duck the bass before each kick, hold it quiet through the attack, then recover.
 

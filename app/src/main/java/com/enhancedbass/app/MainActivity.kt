@@ -4,7 +4,11 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,6 +16,16 @@ import com.enhancedbass.app.ui.AppRoot
 import com.enhancedbass.app.ui.theme.EnhancedBassTheme
 
 class MainActivity : ComponentActivity() {
+    private val container get() = (application as EnhancedBassApp).container
+    private val handler = Handler(Looper.getMainLooper())
+    private var started = false
+    private val stopCheck = Runnable {
+        if (started) return@Runnable
+        val interactive = getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        // Screen-off playback keeps its haptics; leaving the app does not.
+        container.playbackVisibility.setVisible(!interactive)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -21,6 +35,30 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (savedInstanceState == null) handleSharedAudio(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        started = true
+        handler.removeCallbacks(stopCheck)
+        container.playbackVisibility.setVisible(true)
+    }
+
+    override fun onStop() {
+        started = false
+        if (!isChangingConfigurations) handler.postDelayed(stopCheck, 300L)
+        super.onStop()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val handled = super.dispatchTouchEvent(ev)
+        // Another touch vibration can cancel ours on a single-client motor.
+        if (ev.actionMasked == MotionEvent.ACTION_UP ||
+            ev.actionMasked == MotionEvent.ACTION_CANCEL
+        ) {
+            container.device.notifyInteraction()
+        }
+        return handled
     }
 
     override fun onNewIntent(intent: Intent) {

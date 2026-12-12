@@ -40,6 +40,7 @@ class PlaybackService : MediaSessionService() {
             projects = container.projects,
             device = container.device,
             settings = container.settings,
+            visibility = container.playbackVisibility,
         )
 
         val sessionActivity = PendingIntent.getActivity(

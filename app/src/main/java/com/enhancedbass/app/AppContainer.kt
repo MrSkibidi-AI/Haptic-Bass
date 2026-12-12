@@ -8,6 +8,7 @@ import com.enhancedbass.app.data.LibraryRepository
 import com.enhancedbass.app.data.ManualTapStore
 import com.enhancedbass.app.haptics.HapticDevice
 import com.enhancedbass.app.live.LiveStateHolder
+import com.enhancedbass.app.playback.PlaybackVisibility
 import com.enhancedbass.app.settings.SettingsRepository
 import com.enhancedbass.app.update.UpdateManager
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +23,7 @@ class AppContainer(context: Context) {
     val manualTaps = ManualTapStore(appContext)
     val projects = HapticProjectStore(appContext)
     val device = HapticDevice(appContext)
+    val playbackVisibility = PlaybackVisibility()
     val live = LiveStateHolder()
     val updates = UpdateManager(appContext, settings, scope)
     val library = LibraryRepository(

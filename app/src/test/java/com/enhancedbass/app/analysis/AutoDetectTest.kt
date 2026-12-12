@@ -73,6 +73,82 @@ class AutoDetectTest {
     }
 
     @Test
+    fun sustainedBassNoteIsNotAKick() {
+        val frames = 200
+        val band = FloatArray(frames) { 0.02f }
+        val high = FloatArray(frames) { 0.02f }
+        // A bass note starts and then holds: the attack is sharp but there is
+        // no decay and no click, which is exactly the shape that used to
+        // become a kick.
+        for (i in 40 until frames) band[i] = 0.72f
+
+        val onsets = AutoDetect.kickOnsets(band, high = high)
+        assertFalse("held bass was counted as kicks", onsets.any { it })
+    }
+
+    @Test
+    fun broadbandClickConfirmsAKickOverLoudBass() {
+        val frames = 200
+        val band = FloatArray(frames) { 0.3f }
+        val high = FloatArray(frames) { 0.3f }
+        band[100] = 1f
+        high[100] = 1f
+        // Keep the 99th-percentile scale at full level despite the one click.
+        for (i in 190..192) {
+            band[i] = 1f
+            high[i] = 1f
+        }
+
+        val onsets = AutoDetect.kickOnsets(band, high = high)
+        assertTrue("the kick click was missed", onsets[100])
+    }
+
+    @Test
+    fun hardstyleKicksOnEveryBeatAreAllFound() {
+        val frames = 400
+        val band = FloatArray(frames) { 0.08f }
+        val high = FloatArray(frames) { 0.05f }
+        val hits = listOf(20, 60, 100, 140, 180, 220, 260, 300, 340, 380)
+        for (hit in hits) {
+            // 90-250 Hz body jumps, then rings out over the next ~80 ms.
+            band[hit] = 1f
+            for (j in 1..7) {
+                if (hit + j < frames) band[hit + j] = (1f - j * 0.12f).coerceAtLeast(0.08f)
+            }
+            high[hit] = 1f
+        }
+
+        val onsets = AutoDetect.kickOnsets(band, high = high)
+        for (hit in hits) assertTrue("missed beat at $hit", onsets[hit])
+        assertEquals(hits.size, onsets.count { it })
+    }
+
+    @Test
+    fun hiHatsAloneDoNotBecomeKicks() {
+        val frames = 300
+        val band = FloatArray(frames) { 0.1f }
+        val high = FloatArray(frames) { 0.05f }
+        for (i in 20 until frames step 25) high[i] = 1f
+
+        val onsets = AutoDetect.kickOnsets(band, high = high)
+        assertFalse("hats were counted as kicks", onsets.any { it })
+    }
+
+    @Test
+    fun bassLaneFollowsLoudAndQuietSections() {
+        val low = FloatArray(300) { 0.1f }
+        for (i in 100 until 200) low[i] = 0.5f
+        // Keep the loud section below the 99th-percentile scaling.
+        low[50] = 0.5f
+        low[250] = 0.5f
+        val bass = AutoDetect.bassLane(low)
+
+        assertTrue((bass[150].toInt() and 0xFF) >= 240)
+        val quiet = bass[240].toInt() and 0xFF
+        assertTrue("quiet section should fade down, was $quiet", quiet in 5..80)
+    }
+
+    @Test
     fun kickDuckingPullsTheBassSustainDown() {
         val bass = ByteArray(60) { 200.toByte() }
         val onsets = BooleanArray(60).apply { this[20] = true }

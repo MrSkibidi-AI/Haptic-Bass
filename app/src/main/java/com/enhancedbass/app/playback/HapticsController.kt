@@ -37,6 +37,7 @@ class HapticsController(
     private val projects: HapticProjectStore,
     private val device: HapticDevice,
     private val settings: SettingsRepository,
+    private val visibility: PlaybackVisibility,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val appContext = context.applicationContext
@@ -51,15 +52,17 @@ class HapticsController(
     private var kickLengthMs = settings.kickLengthMs.value
     private var kickDecayPercent = settings.kickDecayPercent.value
     private var autoRecover = settings.autoRecover.value
+    private var appVisible = visibility.visible.value
     private var syncJob: Job? = null
 
     // Predict the build cost; the first build has no measured history.
     private var lastBuildMs = 10L
     private var lastResubmitAt = 0L
+    private var lastResyncAt = 0L
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying) resync(START_SETTLE_MS) else cancel()
+            if (isPlaying) resync(START_SETTLE_MS) else stopHaptics()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -124,7 +127,7 @@ class HapticsController(
         scope.launch {
             settings.enabled.collect { value ->
                 enabled = value
-                if (!value) cancel() else resync(SETTINGS_SETTLE_MS)
+                if (!value) stopHaptics() else resync(SETTINGS_SETTLE_MS)
             }
         }
         scope.launch {
@@ -173,12 +176,38 @@ class HapticsController(
             settings.autoRecover.drop(1).collect { autoRecover = it }
         }
         scope.launch {
+            visibility.visible.collect { visible ->
+                appVisible = visible
+                if (!visible) {
+                    stopHaptics()
+                } else if (enabled && player.isPlaying) {
+                    resync(APP_RETURN_SETTLE_MS)
+                }
+            }
+        }
+        scope.launch {
+            // A touch tick from the system or an OEM overlay cancels the
+            // single-client motor. Put our waveform back as soon as the touch
+            // settles instead of leaving the rest of the song silent.
+            device.interactions.collect {
+                if (enabled &&
+                    appVisible &&
+                    player.isPlaying &&
+                    !manualTaps.recording.value &&
+                    SystemClock.elapsedRealtime() - lastResyncAt >= TOUCH_RESYNC_GAP_MS
+                ) {
+                    resync(TOUCH_SETTLE_MS)
+                }
+            }
+        }
+        scope.launch {
             // Some OEMs silently stop a long waveform (battery saver, another
             // app's haptic, a privacy toggle). Re-send it from the playhead.
             while (true) {
                 delay(RECOVER_MS)
                 if (autoRecover &&
                     enabled &&
+                    appVisible &&
                     device.hasVibrator &&
                     player.isPlaying &&
                     !manualTaps.recording.value &&
@@ -201,7 +230,7 @@ class HapticsController(
         }
     }
 
-    private fun cancel() {
+    private fun stopHaptics() {
         syncJob?.cancel()
         device.cancel()
     }
@@ -213,7 +242,8 @@ class HapticsController(
      * sound and leave that offset for the rest of the track.
      */
     private fun resync(delayMs: Long) {
-        cancel()
+        stopHaptics()
+        lastResyncAt = SystemClock.elapsedRealtime()
         syncJob = scope.launch {
             delay(delayMs)
             resubmit()
@@ -222,7 +252,7 @@ class HapticsController(
 
     private fun resubmit() {
         device.cancel()
-        if (!enabled || !device.hasVibrator || !player.isPlaying) return
+        if (!enabled || !appVisible || !device.hasVibrator || !player.isPlaying) return
 
         val mediaId = player.currentMediaItem?.mediaId ?: return
         val cached = cache.load(mediaId) ?: return
@@ -281,7 +311,7 @@ class HapticsController(
             audioManager?.unregisterAudioDeviceCallback(deviceCallback)
         } catch (_: Throwable) {
         }
-        cancel()
+        stopHaptics()
         scope.cancel()
     }
 
@@ -301,6 +331,9 @@ class HapticsController(
         const val ROUTE_SETTLE_MS = 300L
         const val SPEED_SETTLE_MS = 100L
         const val SETTINGS_SETTLE_MS = 150L
+        const val TOUCH_SETTLE_MS = 60L
+        const val TOUCH_RESYNC_GAP_MS = 250L
+        const val APP_RETURN_SETTLE_MS = 150L
         const val RECOVER_MS = 20_000L
     }
 }

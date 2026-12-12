@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Remove
@@ -140,6 +141,7 @@ fun EditorScreen(
     onSetBpm: (Float?) -> Unit,
     onSetAutoKick: (Boolean) -> Unit,
     onSetAutoBass: (Boolean) -> Unit,
+    onMakeAutoKicksEditable: () -> Unit,
     onSetSpeed: (Float) -> Unit,
     onOpenLibrary: () -> Unit,
     loadWaveform: suspend (String) -> ByteArray?,
@@ -187,6 +189,7 @@ fun EditorScreen(
     var autoLanes by remember { mutableStateOf<AutoLanes?>(null) }
     var snapOn by remember { mutableStateOf(true) }
     var scrubMs by remember { mutableStateOf<Long?>(null) }
+    var showEditAuto by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.mediaId) {
         selectedId = null
@@ -1016,6 +1019,13 @@ fun EditorScreen(
                 onClick = { onSetAutoBass(!autoBass) },
                 label = { Text("Auto bass") },
             )
+            if (autoKick && autoLanes?.kickOnsets?.isNotEmpty() == true) {
+                TextButton(onClick = { showEditAuto = true }) {
+                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Edit")
+                }
+            }
         }
 
         Spacer(Modifier.height(4.dp))
@@ -1086,6 +1096,31 @@ fun EditorScreen(
             }
             Spacer(Modifier.weight(1f))
         }
+    }
+
+    if (showEditAuto) {
+        AlertDialog(
+            onDismissRequest = { showEditAuto = false },
+            title = { Text("Edit auto kicks?") },
+            text = {
+                Text(
+                    "Every auto-detected kick becomes a normal clip and Auto kick turns " +
+                        "off, so you can move or delete each one. Reset restores the " +
+                        "automatic map.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showEditAuto = false
+                        onMakeAutoKicksEditable()
+                    },
+                ) { Text("Make editable") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditAuto = false }) { Text("Cancel") }
+            },
+        )
     }
 
     if (showReset) {

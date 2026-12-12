@@ -85,7 +85,7 @@ class HapticCache(context: Context) {
     private companion object {
         const val MAGIC = 0x45424831
 
-        /** 13: full-strength analysed kicks, plus the earlier band/duck fixes. */
-        const val VERSION = 13
+        /** 14: click/decay kick check and RMS bass dynamics. */
+        const val VERSION = 14
     }
 }

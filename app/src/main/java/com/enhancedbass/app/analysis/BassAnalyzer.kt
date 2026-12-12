@@ -16,6 +16,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 class BassAnalyzer(
     private val context: Context,
@@ -180,6 +181,7 @@ class BassAnalyzer(
                 decoded.low,
                 decoded.band,
                 decoded.mid,
+                decoded.high,
                 processor.frameMs,
                 drumAware,
             )
@@ -200,6 +202,7 @@ class BassAnalyzer(
         frames: FloatArray,
         bandFrames: FloatArray,
         midFrames: FloatArray,
+        highFrames: FloatArray,
         frameMs: Int,
         drumAware: Boolean,
     ): HapticTrack {
@@ -209,6 +212,7 @@ class BassAnalyzer(
             bandFrames,
             mid = midFrames,
             confirmWithMid = drumAware,
+            high = highFrames,
         )
         val bassBytes = AutoDetect.duckBassForKicks(
             AutoDetect.bassLane(frames),
@@ -280,6 +284,7 @@ class BassAnalyzer(
         val low: FloatArray,
         val band: FloatArray,
         val mid: FloatArray,
+        val high: FloatArray,
     )
 
     private class FrameProcessor {
@@ -302,14 +307,18 @@ class BassAnalyzer(
         private var bandLowPass = Biquad.lowPass(sampleRate, kickLowHz * 2.8)
         private var midHighPass = Biquad.highPass(sampleRate, kickLowHz * 2.8)
         private var midLowPass = Biquad.lowPass(sampleRate, kickLowHz * 2.8 * 3.0)
+        private var highHighPass = Biquad.highPass(sampleRate, 1_500.0)
+        private var highLowPass = Biquad.lowPass(sampleRate, 6_000.0)
         private var samplesPerFrame = sampleRate * frameMs / 1000
         private val frames = ArrayList<Float>(4096)
         private val bandFrames = ArrayList<Float>(4096)
         private val midFrames = ArrayList<Float>(4096)
+        private val highFrames = ArrayList<Float>(4096)
 
-        private var framePeak = 0.0
+        private var frameSquares = 0.0
         private var bandPeak = 0.0
         private var midPeak = 0.0
+        private var highPeak = 0.0
         private var frameSamples = 0
         private var channelSum = 0.0
         private var channelIndex = 0
@@ -342,16 +351,21 @@ class BassAnalyzer(
             val kickHigh = (kick * 2.8).coerceAtMost(sr * 0.45)
             val midLow = (kick * 2.8).coerceAtMost(sr * 0.40)
             val midHigh = (kickHigh * 3.0).coerceAtMost(sr * 0.45)
+            val highLow = 1_500.0.coerceAtMost(sr * 0.30)
+            val highHigh = 6_000.0.coerceAtMost(sr * 0.45)
             biquad1 = Biquad.lowPass(sr, bass)
             biquad2 = Biquad.lowPass(sr, bass)
             bandHighPass = Biquad.highPass(sr, kick)
             bandLowPass = Biquad.lowPass(sr, kickHigh)
             midHighPass = Biquad.highPass(sr, midLow)
             midLowPass = Biquad.lowPass(sr, midHigh)
+            highHighPass = Biquad.highPass(sr, highLow)
+            highLowPass = Biquad.lowPass(sr, highHigh)
             samplesPerFrame = (sr * frameMs / 1000).coerceAtLeast(1)
-            framePeak = 0.0
+            frameSquares = 0.0
             bandPeak = 0.0
             midPeak = 0.0
+            highPeak = 0.0
             frameSamples = 0
             channelSum = 0.0
             channelIndex = 0
@@ -397,8 +411,7 @@ class BassAnalyzer(
 
         private fun processMono(value: Double) {
             val filtered = biquad2.process(biquad1.process(value))
-            val peak = abs(filtered)
-            if (peak > framePeak) framePeak = peak
+            frameSquares += filtered * filtered
 
             val band = bandLowPass.process(bandHighPass.process(value))
             val bandAbs = abs(band)
@@ -408,18 +421,24 @@ class BassAnalyzer(
             val midAbs = abs(mid)
             if (midAbs > midPeak) midPeak = midAbs
 
+            val high = highLowPass.process(highHighPass.process(value))
+            val highAbs = abs(high)
+            if (highAbs > highPeak) highPeak = highAbs
+
             frameSamples++
             samplesProcessed++
             if (frameSamples >= samplesPerFrame) flushFrame()
         }
 
         private fun flushFrame() {
-            frames.add(framePeak.toFloat())
+            frames.add(sqrt(frameSquares / frameSamples.coerceAtLeast(1)).toFloat())
             bandFrames.add(bandPeak.toFloat())
             midFrames.add(midPeak.toFloat())
-            framePeak = 0.0
+            highFrames.add(highPeak.toFloat())
+            frameSquares = 0.0
             bandPeak = 0.0
             midPeak = 0.0
+            highPeak = 0.0
             frameSamples = 0
         }
 
@@ -429,6 +448,7 @@ class BassAnalyzer(
                 low = frames.toFloatArray(),
                 band = bandFrames.toFloatArray(),
                 mid = midFrames.toFloatArray(),
+                high = highFrames.toFloatArray(),
             )
         }
     }

@@ -354,6 +354,7 @@ fun AppRoot(viewModel: MainViewModel = viewModel()) {
                     onSetBpm = viewModel::setBpm,
                     onSetAutoKick = viewModel::setAutoKick,
                     onSetAutoBass = viewModel::setAutoBass,
+                    onMakeAutoKicksEditable = viewModel::makeAutoKicksEditable,
                     onSetSpeed = viewModel::setSpeed,
                     onOpenLibrary = { tabName = Tab.Library.name },
                     loadWaveform = viewModel::loadWaveform,

@@ -18,6 +18,10 @@ flowchart LR
     Session --> Player["ExoPlayer<br/>local audio playback"]
     Session --> Haptics["HapticsController"]
     Haptics --> Cache
+    Haptics --> Visibility["PlaybackVisibility<br/>activity visible or screen off"]
+    MainActivity["MainActivity<br/>touch-up + onStart/onStop"] --> Visibility
+    MainActivity --> DeviceTouch["HapticDevice.interactions<br/>touch-up SharedFlow"]
+    DeviceTouch --> Haptics
     Haptics --> Taps["ManualTapStore<br/>files/manual_taps.json"]
     Haptics --> Projects["HapticProjectStore<br/>files/projects.json"]
     Taps --> UI
@@ -69,14 +73,14 @@ sequenceDiagram
     R->>R: copy shared file to files/imports/ (share only)
     R->>R: append track to library.json (Pending)
     R->>A: analyze(uri) on Dispatchers.Default
-    A->>A: decode -> mono -> 120 Hz low-pass x2 + 90-250 Hz band
-    A->>A: 10 ms peak frames for both bands
+    A->>A: decode -> mono -> 120 Hz low-pass x2 + 90-250 Hz band<br/>+ 1.5-6 kHz click band
+    A->>A: 10 ms RMS frames (bass) and peak frames (kick/mid/high)
     A->>A: p99 normalize each band -> band flux (positive diff)
-    A->>A: kick onsets: flux >= 0.20, local max +/-2 frames, 100 ms gap
-    A->>A: bass = gated follower (attack 0.20 / release 0.05) * 1.0
+    A->>A: kick onsets: local prominence, sharpness, decay or click confirmation
+    A->>A: bass = gated follower (attack 0.10 / release 0.035, curve 1.35) with edge fades
     A->>A: bass ducks 20 ms before / 40 ms hold / 140 ms recover
     A->>A: kick tap = full strength, two flat frames
-    A->>C: save id.hpt (format v13)
+    A->>C: save id.hpt (format v14)
     R->>UI: status Analyzing(progress) -> Ready
     Note over A: Playback adds no DSP.<br/>Analysis happens once per track.
 ```
@@ -112,6 +116,15 @@ sequenceDiagram
     VM->>P: loop poll (40 ms while looping): position >= B -> seekTo(A)
     P-->>H: seek -> onPositionDiscontinuity
     H->>V: cancel + rebuild from A after 150 ms
+    U->>MainActivity: tap / scroll / swipe (ACTION_UP)
+    MainActivity->>H: notifyInteraction()
+    H->>V: after 60 ms, cancel + rebuild from the playhead
+    U->>MainActivity: Home / Recents / back
+    MainActivity->>H: PlaybackVisibility = false
+    H->>V: cancel (music keeps playing)
+    U->>MainActivity: return to app
+    MainActivity->>H: PlaybackVisibility = true
+    H->>V: after 150 ms, rebuild from the playhead
     Note over H: ACTION_SCREEN_OFF (200 ms) or VOLUME_CHANGED_ACTION (250 ms)<br/>-> cancel, then resubmit the remaining waveform.
 ```
 
@@ -125,9 +138,11 @@ A-B so the next pass is a fresh take.
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
-    Idle --> Active: isPlaying && enabled && cache hit
-    Active --> Active: seek / loop wrap / track change / settings
+    Idle --> Active: isPlaying && enabled && visible && cache hit
+    Active --> Active: seek / loop wrap / track change / settings / touch-up
     Active --> Idle: pause / ended / disabled / no cache
+    Active --> Hidden: activity leaves the app
+    Hidden --> Active: activity returns, still playing
     Active --> Resubmit: ACTION_SCREEN_OFF / VOLUME_CHANGED_ACTION
     Resubmit --> Active: 200 ms (screen) / 250 ms (volume) later, still playing
     Resubmit --> Idle: paused/ended
@@ -140,15 +155,20 @@ stateDiagram-v2
 ```text
 audio samples
   -> downmix mono
-  -> biquad low-pass 120 Hz (two stages)
-  -> 10 ms absolute peak frames (bass band, also the timeline waveform)
-  -> 90-250 Hz band frames (kick sweep detector)
+  -> biquad low-pass 120 Hz (two stages) -> 10 ms RMS frames
+  -> 90-250 Hz band peak frames (kick body)
+  -> 1.5-6 kHz peak frames (click confirmation)
+  -> optional 450-1600 Hz peak frames (drum-aware confirmation)
   -> 99th percentile normalize each band independently
   -> kick score = positive difference of the 90-250 Hz band
   -> kick onsets: local max over 5 frames (radius 2),
-       score > 0.20, 100 ms refractory (handles 16th-note rolls)
-  -> bass follower: attack 0.20, release 0.05 per frame, gate 0.06
+       flux clears 0.14 and 1.7x the local mean,
+       band >= 0.16, 1.2x jump over 40 ms,
+       then a 1.5-6 kHz click, a decay to <= 92% within 30-120 ms,
+       or the optional mid-band check; 120 ms refractory
+  -> bass follower: RMS, curve 1.35, attack 0.10, release 0.035, gate 0.05
   -> duck bass 20 ms before each onset, hold 40 ms, recover over 140 ms
+  -> fade the bass in over 120 ms and out over 400 ms
   -> two channels per frame:
        bass  = 1.0 * (follower - gate) / (1 - gate), clamped 0..1
        kick  = 1.0 at an onset, two full frames
@@ -191,7 +211,9 @@ long vibration. Separating "how loud the bass is" (gated sustain) from "when the
 kick hits" (band-flux tap) gives the subwoofer feel: a quiet bed that punches on
 attacks. The flux detector still catches kicks while the bass is sustaining,
 which the old low-band level picker missed; on the Hotei test it found 19 of the
-21 manual taps (old detector: 10) with the same attacks.
+21 manual taps (old detector: 10) with the same attacks. Since v14 a candidate
+also needs the shape of a drum: a click in 1.5-6 kHz or a sharp attack that
+decays, so held 808 slides and swelling bass stay in the sustain lane.
 
 Why a single long waveform: playback stays simple and the system vibrator
 thread drives the timeline. AOSP has no documented total-duration cap; the
@@ -268,7 +290,7 @@ filesDir/
   imports/
     <uuid>.<ext>               shared files copied from other apps
   haptics/
-    <track-uuid>.hpt           custom binary cache (version 9, two channels + waveform)
+    <track-uuid>.hpt           custom binary cache (version 14, two channels + waveform)
 ```
 
 `library.json` entry:
@@ -277,7 +299,7 @@ filesDir/
 {"id":"uuid","uri":"content://...","title":"Track name","addedAt":1796915511967}
 ```
 
-.hpt format (big-endian, version 9):
+.hpt format (big-endian, version 14):
 
 ```text
 int magic 0x45424831 ("EBH1")
@@ -300,7 +322,11 @@ lead; the measured vibrator start and build time now carry the playback offset.
 Version 9 replaces the low-band rise detector with 90-250 Hz spectral flux and
 the slow bass follower with a gated, faster-release follower. Version 10 uses
 the tunable bass/kick bands, a 100 ms onset gap, the 160 ms double-hit guard,
-optional mid-band confirmation and kick bass-ducking.
+optional mid-band confirmation and kick bass-ducking. Version 13 raises the
+kick and bass caps to full scale. Version 14 decodes a 1.5-6 kHz click band,
+requires a sharp attack plus decay or a click (held slides are no longer kicks),
+switches the bass lane to RMS with a contrast curve and track-edge fades, and
+adds a 120 ms onset gap.
 `HapticCache.has()` checks the
 header, so older caches are treated as missing and the track is re-analyzed on
 next launch. Manual taps and timeline projects live in separate JSON files, so
@@ -344,6 +370,8 @@ shape and sync trim.
 | Playback | `ExoPlayer` inside `PlaybackService` |
 | Haptics | `HapticsController` on main dispatcher; effect stepped by system |
 | Volume keys | `VOLUME_CHANGED_ACTION` -> cancel, 250 ms settle, re-submit |
+| In-app touch | `MainActivity.dispatchTouchEvent(ACTION_UP)` -> `HapticDevice.interactions`; 60 ms settle, 250 ms throttle |
+| App visibility | `MainActivity.onStart/onStop` -> `PlaybackVisibility`; leaving the app cancels, screen-off keeps haptics |
 | Settings | `SharedPreferences` + `StateFlow`; bass/kick gain, kick length/decay, kicks-only, offset, tap lead; debounced 150 ms |
 | Manual taps | `ManualTapStore` on main; JSON rewritten on each tap; playback applies `tapLead` at build time |
 | Timeline projects | `HapticProjectStore` on main; JSON rewritten on each edit; `HapticsController` rebuilds after a 150 ms debounce |
@@ -398,6 +426,10 @@ shape and sync trim.
 | JSON import | Player-tab Import restored 89 clips + 21 taps from the 89-clip export (and a 40-clip file before that); format/version are validated and the device's own gains are kept |
 | Release build | R8-minified release APK (7.6 MB, v0.2.0) signed with the debug key; the earlier 5.2 MB build was installed over the debug build and kept track, 89 clips and 21 taps through playback and MEDIA vibration |
 | 0.3.1 release | versionCode 5, 7,711,490 bytes, debug-key signed; installed over 0.3.0 on the OnePlus and over the debug build on the Xiaomi without losing library or clips |
+| 0.3.2 touch resync | A tap at 23:45 resubmitted the MEDIA waveform: `createTime` moved 23:45:09.415 -> 23:45:19.669 with the same playhead. Xiaomi drops app logcat lines, so dumpsys was the proof |
+| 0.3.2 leave/return | Home removed the app's current vibration; returning re-submitted it. Screen-off inside the app keeps `appVisible = true`, so haptics continue |
+| 0.3.2 auto-kick edit | Kinneret: 234 detected onsets -> 234 editable clips and `autoKick=false` in one write; Reset removed the project entry and the Edit button returned |
+| 0.3.2 analysis | v14 caches: Hotei 131 kicks / 105.2 s, $KULLz 302 / 129.5 s, Kinneret 234 / 199.0 s; unit tests cover held bass, clicks, hardstyle beats, hi-hats and bass dynamics |
 | Battery saver | Not yet physically tested; Android mutes media haptics by design |
 
 ## 10. Known failure modes
@@ -409,6 +441,8 @@ shape and sync trim.
 | Battery saver on | Waveform submitted but Android ignores media haptics; UI warns |
 | Power-button screen off | Vibration canceled by system; app re-submits after 200 ms |
 | Volume key | System UI's TOUCH tick cancels the single-client MEDIA waveform; app re-submits after 250 ms. No tick at max/min. |
+| In-app touch | The system/OEM touch tick can cancel the MEDIA waveform; app re-submits after 60 ms (throttled to one per 250 ms) |
+| Leaves the app | Haptics cancel while the music keeps playing; returning re-syncs after 150 ms. Screen-off keeps them |
 | Loop restart | A wrap is a seek; haptics cancel and re-sync 150 ms after A, so a kick placed at the very start of the range is skipped |
 | Export cancelled | File picker returns null; nothing is written and the pending JSON is dropped |
 | Import finished | Stores are replaced (not merged) and a toast reports the tap/clip counts |
@@ -425,7 +459,7 @@ shape and sync trim.
 
 ```text
 app/src/main/java/com/enhancedbass/app/
-  MainActivity.kt                     Compose entry point
+  MainActivity.kt                     Compose entry; touch-up + visibility signals
   EnhancedBassApp.kt                  Application + DI container
   AppContainer.kt                     singleton wiring
   analysis/
@@ -449,10 +483,11 @@ app/src/main/java/com/enhancedbass/app/
     TimelineComposer.kt               cache + clips + taps -> lane overrides (shared by playback/export)
     KickShaper.kt                     kick length/decay tail shaping at playback time
     WaveformBuilder.kt                timeline + overrides -> shaped VibrationEffect / segments / VIBE envelope
-    HapticDevice.kt                   vibrator discovery + USAGE_MEDIA
+    HapticDevice.kt                   vibrator discovery + USAGE_MEDIA + touch signal
   playback/
     PlaybackService.kt                MediaSessionService + ExoPlayer
-    HapticsController.kt              play/seek/pause/screen-off/volume sync
+    HapticsController.kt              play/seek/pause/screen-off/volume/touch/visibility sync
+    PlaybackVisibility.kt             activity foreground state for the controller
   live/
     LiveHapticsService.kt             FGS mediaProjection | microphone -> 20 ms chunks
     LiveAnalyzer.kt                   streaming normalization + band flux + gated bass
